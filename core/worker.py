@@ -1,0 +1,561 @@
+"""Background worker: đọc ngữ cảnh nhóm theo chu kỳ → AI → bản nháp → (duyệt) → gửi có kiểm soát."""
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import random
+from datetime import datetime, timedelta
+from typing import Any
+
+from telethon import errors, types, utils
+
+from core.account_manager import AccountError, AccountManager
+from core.ai_engine import AIDecision, AIEngine, AIError, ChatMessage, ReplyAction
+from core.events import hub, log_activity
+from core.group_manager import GroupError, GroupManager
+from core.safety import AdminNotifier, CircuitBreaker, account_ready, group_ready, is_paused
+from database import FOREVER, TIME_FMT, Database, now_str, shift_str
+
+logger = logging.getLogger("crm.worker")
+
+DRAFT_SELECT = """
+SELECT d.*,
+       g.title AS group_title, g.tag AS group_tag, g.username AS group_username,
+       COALESCE(a.first_name || COALESCE(' ' || a.last_name, ''), a.phone, a.session_name) AS account_label
+FROM draft_replies d
+LEFT JOIN groups g ON g.id = d.group_id
+LEFT JOIN accounts a ON a.id = d.account_id
+"""
+
+RETRYABLE_KINDS = {"FLOOD_WAIT", "SLOWMODE_WAIT"}
+
+
+class Worker:
+    def __init__(
+        self,
+        db: Database,
+        accounts: AccountManager,
+        groups: GroupManager,
+        ai: AIEngine,
+        breaker: CircuitBreaker,
+        notifier: AdminNotifier,
+    ) -> None:
+        self.db = db
+        self.accounts = accounts
+        self.groups = groups
+        self.ai = ai
+        self.breaker = breaker
+        self.notifier = notifier
+        self._stop = asyncio.Event()
+        self._wake_scan = asyncio.Event()
+        self._wake_send = asyncio.Event()
+        self._inflight: set[int] = set()
+        self._tasks: set[asyncio.Task] = set()
+        self._loops: list[asyncio.Task] = []
+
+    # ----------------------------------------------------------- lifecycle
+    async def start(self) -> None:
+        self._stop.clear()
+        # Bản nháp kẹt ở SENDING do tắt đột ngột: không tự gửi lại để tránh gửi trùng
+        await self.db.update(
+            "UPDATE draft_replies SET status='FAILED', error=? WHERE status='SENDING'",
+            ("Gián đoạn khi đang gửi (ứng dụng tắt). Kiểm tra nhóm trước khi gửi lại.",),
+        )
+        self._loops = [
+            asyncio.create_task(self._scan_loop(), name="scan-loop"),
+            asyncio.create_task(self._send_loop(), name="send-loop"),
+            asyncio.create_task(self.notifier.poll_callbacks(self.handle_admin_callback, self._stop),
+                                name="admin-bot-poll"),
+        ]
+
+    async def stop(self) -> None:
+        self._stop.set()
+        self._wake_scan.set()
+        self._wake_send.set()
+        for task in [*self._loops, *self._tasks]:
+            task.cancel()
+        await asyncio.gather(*self._loops, *self._tasks, return_exceptions=True)
+        self._loops.clear()
+        self._tasks.clear()
+
+    def wake(self) -> None:
+        self._wake_scan.set()
+        self._wake_send.set()
+
+    @property
+    def inflight(self) -> list[int]:
+        return sorted(self._inflight)
+
+    async def _wait(self, event: asyncio.Event, timeout: float) -> None:
+        try:
+            await asyncio.wait_for(event.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            pass
+        event.clear()
+
+    def _spawn(self, coro: Any, name: str) -> asyncio.Task:
+        task = asyncio.create_task(coro, name=name)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    # ---------------------------------------------------------- scan loop
+    async def _scan_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                if await self.db.get_bool("WORKER_ENABLED"):
+                    max_parallel = max(1, await self.db.get_int("MAX_PARALLEL_GROUPS", 3))
+                    now = now_str()
+                    due = await self.db.fetchall(
+                        """
+                        SELECT g.id FROM groups g
+                        JOIN accounts a ON a.id = g.account_id
+                        WHERE g.enabled = 1 AND g.can_send_messages = 1
+                          AND (g.paused_until IS NULL OR g.paused_until < ?)
+                          AND (g.next_check_at IS NULL OR g.next_check_at <= ?)
+                          AND a.enabled = 1 AND a.status = 'LIVE'
+                          AND (a.paused_until IS NULL OR a.paused_until < ?)
+                        ORDER BY COALESCE(g.next_check_at, '') ASC
+                        """,
+                        (now, now, now),
+                    )
+                    for row in due:
+                        if len(self._inflight) >= max_parallel:
+                            break
+                        if row["id"] not in self._inflight:
+                            self._launch(row["id"], force=False)
+            except Exception:  # noqa: BLE001
+                logger.exception("Lỗi vòng quét nhóm")
+            await self._wait(self._wake_scan, 20)
+
+    def _launch(self, group_id: int, force: bool) -> None:
+        self._inflight.add(group_id)
+        self._spawn(self._run_group(group_id, force), name=f"group-{group_id}")
+
+    def run_group_now(self, group_id: int) -> bool:
+        if group_id in self._inflight:
+            return False
+        self._launch(group_id, force=True)
+        return True
+
+    async def _run_group(self, group_id: int, force: bool) -> None:
+        try:
+            group = await self.db.get_group(group_id)
+            if not group or not group.get("account_id"):
+                return
+            async with self.accounts.lock(int(group["account_id"])):
+                await self.analyze_group(group_id, force=force)
+                # Giãn cách ngẫu nhiên giữa các lần đọc nhóm của cùng một tài khoản
+                await asyncio.sleep(random.uniform(5, 15))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Lỗi xử lý nhóm %s", group_id)
+            await log_activity(self.db, "ANALYZE", level="ERROR", group_id=group_id, status="ERROR",
+                               detail=f"Lỗi không mong muốn: {exc!r}")
+            await self._schedule_next(group_id)
+        finally:
+            self._inflight.discard(group_id)
+
+    async def _schedule_next(self, group_id: int) -> None:
+        lo = max(1, await self.db.get_int("CHECK_INTERVAL_MIN", 30))
+        hi = max(lo, await self.db.get_int("CHECK_INTERVAL_MAX", 60))
+        delay = random.uniform(lo * 60, hi * 60) + random.uniform(0, 90)
+        await self.db.update_fields("groups", group_id, {"next_check_at": shift_str(delay)})
+        await hub.broadcast("group", {"id": group_id})
+
+    # ------------------------------------------------------------ analyze
+    @staticmethod
+    def _message_text(m: Any) -> str:
+        text = (m.message or "").strip()
+        if m.media and not text:
+            if isinstance(m.media, types.MessageMediaPhoto):
+                return "[Ảnh]"
+            if isinstance(m.media, types.MessageMediaDocument):
+                return "[Tệp/Video/Sticker]"
+            return "[Media]"
+        if m.media and text:
+            return text + " [kèm media]"
+        return text
+
+    @staticmethod
+    def _sender(m: Any) -> tuple[str, str | None]:
+        sender = getattr(m, "sender", None)
+        if sender is not None:
+            return utils.get_display_name(sender) or "Ẩn danh", getattr(sender, "username", None)
+        return getattr(m, "post_author", None) or "Ẩn danh", None
+
+    async def analyze_group(self, group_id: int, force: bool = False) -> dict[str, Any]:
+        group = await self.db.get_group(group_id)
+        if not group:
+            return {"status": "NOT_FOUND"}
+        ok, reason = group_ready(group)
+        if not ok:
+            await self._schedule_next(group_id)
+            return {"status": "GROUP_UNAVAILABLE", "reason": reason}
+        account_id = int(group["account_id"])
+        account = await self.db.get_account(account_id)
+        ok, reason = account_ready(account)
+        if not ok:
+            await log_activity(self.db, "ANALYZE", level="WARNING", account_id=account_id, group_id=group_id,
+                               status="ACCOUNT_UNAVAILABLE", detail=reason)
+            await self._schedule_next(group_id)
+            return {"status": "ACCOUNT_UNAVAILABLE", "reason": reason}
+
+        n_messages = min(100, max(10, await self.db.get_int("CONTEXT_MESSAGES", 30)))
+        min_new = max(1, await self.db.get_int("MIN_NEW_MESSAGES", 5))
+        last_seen = int(group.get("last_seen_msg_id") or 0)
+
+        try:
+            client = await self.accounts.get_client(account_id)
+            entity = await self.groups.resolve_entity(client, group)
+            raw_messages = await client.get_messages(entity, limit=n_messages)
+            pinned_text: str | None = None
+            try:
+                pinned = await client.get_messages(entity, ids=types.InputMessagePinned())
+                if pinned and getattr(pinned, "message", None):
+                    pinned_text = pinned.message
+            except errors.RPCError:
+                pinned_text = None
+        except errors.RPCError as exc:
+            await self.breaker.handle(exc, account_id=account_id, group_id=group_id, context="Đọc ngữ cảnh nhóm")
+            await self._schedule_next(group_id)
+            return {"status": "TELEGRAM_ERROR", "reason": str(exc)}
+        except (AccountError, GroupError) as exc:
+            await log_activity(self.db, "ANALYZE", level="WARNING", account_id=account_id, group_id=group_id,
+                               status="ERROR", detail=str(exc))
+            await self._schedule_next(group_id)
+            return {"status": "ERROR", "reason": str(exc)}
+
+        messages: list[ChatMessage] = []
+        for m in reversed(list(raw_messages)):
+            if getattr(m, "action", None) is not None:
+                continue
+            text = self._message_text(m)
+            if not text:
+                continue
+            name, username = self._sender(m)
+            reply_to = m.reply_to.reply_to_msg_id if getattr(m, "reply_to", None) else None
+            local_date = m.date.astimezone().strftime("%d/%m %H:%M") if m.date else ""
+            messages.append(ChatMessage(
+                id=m.id, sender_name=name, sender_username=username, text=text,
+                reply_to=reply_to, date=local_date, is_self=bool(m.out),
+            ))
+
+        new_messages = [m for m in messages if m.id > last_seen and not m.is_self]
+        newest_id = max((m.id for m in messages), default=last_seen)
+        await self.db.update_fields("groups", group_id, {"last_checked_at": now_str()})
+
+        if len(new_messages) < min_new and not force:
+            await log_activity(
+                self.db, "ANALYZE", account_id=account_id, group_id=group_id, status="WAIT_MORE",
+                detail=f"Mới có {len(new_messages)}/{min_new} tin mới, chưa phân tích",
+            )
+            await self._schedule_next(group_id)
+            return {"status": "WAIT_MORE", "new_messages": len(new_messages)}
+
+        if not new_messages:
+            await self._schedule_next(group_id)
+            return {"status": "NO_NEW_MESSAGES"}
+
+        pending = await self.db.fetchval(
+            "SELECT COUNT(*) FROM draft_replies WHERE group_id=? AND status IN ('PENDING','APPROVED','SENDING')",
+            (group_id,), 0,
+        )
+        if pending:
+            await log_activity(self.db, "ANALYZE", account_id=account_id, group_id=group_id, status="HAS_PENDING",
+                               detail="Nhóm đã có bản nháp chờ duyệt/gửi, bỏ qua lượt này")
+            await self._schedule_next(group_id)
+            return {"status": "HAS_PENDING"}
+
+        try:
+            decision = await self.ai.analyze(
+                group_title=group.get("title") or group["chat_ref"],
+                group_tag=group.get("tag"),
+                pinned_text=pinned_text,
+                messages=messages,
+                new_since_id=last_seen,
+            )
+        except AIError as exc:
+            await log_activity(self.db, "ANALYZE", level="ERROR", account_id=account_id, group_id=group_id,
+                               status="AI_ERROR", detail=str(exc))
+            await self._schedule_next(group_id)
+            return {"status": "AI_ERROR", "reason": str(exc)}
+
+        await self.db.update_fields("groups", group_id, {"last_seen_msg_id": newest_id})
+        last_text = new_messages[-1].text if new_messages else None
+
+        if decision.action == ReplyAction.SKIP:
+            await log_activity(self.db, "ANALYZE", account_id=account_id, group_id=group_id, status="SKIP",
+                               topic=decision.topic_summary, original_message=last_text,
+                               detail=f"Đã phân tích {len(messages)} tin ({len(new_messages)} mới)")
+            await self._schedule_next(group_id)
+            return {"status": "SKIP", "topic": decision.topic_summary}
+
+        target = next((m for m in messages if m.id == decision.target_message_id), None)
+        auto = bool(group.get("auto_mode")) and await self.db.get_bool("AUTO_MODE_ENABLED")
+        draft_id = await self._create_draft(group, account_id, decision, target, auto)
+        await log_activity(
+            self.db, "ANALYZE", account_id=account_id, group_id=group_id,
+            status="AUTO_APPROVED" if auto else "DRAFT_PENDING",
+            topic=decision.topic_summary,
+            original_message=target.text if target else last_text,
+            reply_text=decision.reply_text,
+            detail=f"Bản nháp #{draft_id} ({decision.action.value})",
+        )
+        await self._schedule_next(group_id)
+        if auto:
+            self._wake_send.set()
+        return {"status": "DRAFT", "draft_id": draft_id, "auto": auto}
+
+    async def _create_draft(
+        self,
+        group: dict[str, Any],
+        account_id: int,
+        decision: AIDecision,
+        target: ChatMessage | None,
+        auto: bool,
+    ) -> int:
+        status = "APPROVED" if auto else "PENDING"
+        draft_id = await self.db.insert(
+            "INSERT INTO draft_replies(group_id, account_id, action, topic_summary, target_message_id, "
+            "target_message_text, target_sender, reply_text, status, decided_by, created_at, decided_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                group["id"], account_id, decision.action.value, decision.topic_summary,
+                decision.target_message_id, target.text if target else None,
+                target.sender_name if target else None, decision.reply_text, status,
+                "auto" if auto else None, now_str(), now_str() if auto else None,
+            ),
+        )
+        draft = await self.db.fetchone(DRAFT_SELECT + " WHERE d.id=?", (draft_id,))
+        await hub.broadcast("draft", draft)
+        if not auto and await self.db.get_bool("ADMIN_NOTIFY_DRAFTS", True):
+            text = (
+                f"📝 <b>Bản nháp #{draft_id}</b> chờ duyệt\n"
+                f"<b>Nhóm:</b> {html.escape(group.get('title') or group['chat_ref'])}\n"
+                f"<b>Tài khoản:</b> {html.escape((draft or {}).get('account_label') or str(account_id))}\n"
+                f"<b>Chủ đề:</b> {html.escape(decision.topic_summary)}\n"
+                f"<b>Kiểu:</b> {decision.action.value}\n"
+            )
+            if target:
+                text += f"<b>Tin gốc ({html.escape(target.sender_name)}):</b>\n<i>{html.escape(target.text[:800])}</i>\n"
+            text += f"\n<b>Đề xuất trả lời:</b>\n{html.escape(decision.reply_text)}"
+            self._spawn(
+                self.notifier.send(text, buttons=[[
+                    {"text": "✅ Duyệt gửi", "callback_data": f"approve:{draft_id}"},
+                    {"text": "❌ Bỏ qua", "callback_data": f"reject:{draft_id}"},
+                ]]),
+                name=f"notify-draft-{draft_id}",
+            )
+        return draft_id
+
+    # ----------------------------------------------------------- approval
+    async def approve(self, draft_id: int, edited_text: str | None = None, actor: str = "web") -> dict[str, Any]:
+        draft = await self.db.fetchone("SELECT * FROM draft_replies WHERE id=?", (draft_id,))
+        if not draft:
+            raise ValueError("Bản nháp không tồn tại")
+        if draft["status"] != "PENDING":
+            raise ValueError(f"Bản nháp đang ở trạng thái {draft['status']}, không thể duyệt")
+        fields: dict[str, Any] = {"status": "APPROVED", "decided_at": now_str(), "decided_by": actor, "error": None}
+        if edited_text is not None and edited_text.strip():
+            fields["reply_text"] = edited_text.strip()
+        await self.db.update_fields("draft_replies", draft_id, fields)
+        await log_activity(self.db, "DRAFT_APPROVED", account_id=draft["account_id"], group_id=draft["group_id"],
+                           status="APPROVED", topic=draft["topic_summary"],
+                           reply_text=fields.get("reply_text", draft["reply_text"]),
+                           detail=f"Bản nháp #{draft_id} được duyệt bởi {actor}")
+        await self._broadcast_draft(draft_id)
+        self._wake_send.set()
+        return await self._draft(draft_id)
+
+    async def reject(self, draft_id: int, actor: str = "web") -> dict[str, Any]:
+        draft = await self.db.fetchone("SELECT * FROM draft_replies WHERE id=?", (draft_id,))
+        if not draft:
+            raise ValueError("Bản nháp không tồn tại")
+        if draft["status"] not in ("PENDING", "APPROVED"):
+            raise ValueError(f"Bản nháp đang ở trạng thái {draft['status']}, không thể bỏ qua")
+        await self.db.update_fields("draft_replies", draft_id,
+                                    {"status": "REJECTED", "decided_at": now_str(), "decided_by": actor})
+        await log_activity(self.db, "DRAFT_REJECTED", account_id=draft["account_id"], group_id=draft["group_id"],
+                           status="REJECTED", topic=draft["topic_summary"], reply_text=draft["reply_text"],
+                           detail=f"Bản nháp #{draft_id} bị bỏ qua bởi {actor}")
+        await self._broadcast_draft(draft_id)
+        return await self._draft(draft_id)
+
+    async def handle_admin_callback(self, action: str, draft_id: int, actor: str) -> str:
+        try:
+            if action == "approve":
+                await self.approve(draft_id, actor=actor)
+                return f"Đã duyệt bản nháp #{draft_id}, đang xếp hàng gửi"
+            if action == "reject":
+                await self.reject(draft_id, actor=actor)
+                return f"Đã bỏ qua bản nháp #{draft_id}"
+        except ValueError as exc:
+            return str(exc)
+        return "Thao tác không hợp lệ"
+
+    async def _draft(self, draft_id: int) -> dict[str, Any]:
+        draft = await self.db.fetchone(DRAFT_SELECT + " WHERE d.id=?", (draft_id,))
+        return draft or {}
+
+    async def _broadcast_draft(self, draft_id: int) -> None:
+        await hub.broadcast("draft", await self._draft(draft_id))
+
+    # ----------------------------------------------------------- send loop
+    async def _send_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                await self._expire_drafts()
+                approved = await self.db.fetchall(
+                    "SELECT id FROM draft_replies WHERE status='APPROVED' ORDER BY decided_at ASC LIMIT 30"
+                )
+                for row in approved:
+                    if self._stop.is_set():
+                        break
+                    await self._try_send(row["id"])
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.exception("Lỗi vòng gửi tin")
+            await self._wait(self._wake_send, 10)
+
+    async def _expire_drafts(self) -> None:
+        hours = max(1, await self.db.get_int("DRAFT_EXPIRE_HOURS", 6))
+        cutoff = (datetime.now() - timedelta(hours=hours)).strftime(TIME_FMT)
+        expired = await self.db.fetchall(
+            "SELECT id FROM draft_replies WHERE status IN ('PENDING','APPROVED') AND created_at < ?", (cutoff,)
+        )
+        if not expired:
+            return
+        await self.db.update(
+            "UPDATE draft_replies SET status='EXPIRED', error=? WHERE status IN ('PENDING','APPROVED') AND created_at < ?",
+            (f"Quá {hours} giờ, ngữ cảnh đã cũ", cutoff),
+        )
+        for row in expired:
+            await self._broadcast_draft(row["id"])
+
+    async def _fail(self, draft: dict[str, Any], reason: str, level: str = "WARNING") -> None:
+        await self.db.update_fields("draft_replies", draft["id"], {"status": "FAILED", "error": reason[:500]})
+        await log_activity(self.db, "SEND", level=level, account_id=draft["account_id"], group_id=draft["group_id"],
+                           status="FAILED", topic=draft["topic_summary"], reply_text=draft["reply_text"],
+                           original_message=draft.get("target_message_text"), detail=reason)
+        await self._broadcast_draft(draft["id"])
+
+    async def _note(self, draft: dict[str, Any], note: str) -> None:
+        if draft.get("error") != note:
+            await self.db.update_fields("draft_replies", draft["id"], {"error": note})
+            await self._broadcast_draft(draft["id"])
+
+    async def _try_send(self, draft_id: int) -> str:
+        draft = await self.db.fetchone("SELECT * FROM draft_replies WHERE id=?", (draft_id,))
+        if not draft or draft["status"] != "APPROVED":
+            return "SKIPPED"
+        group = await self.db.get_group(draft["group_id"])
+        account = await self.db.get_account(draft["account_id"])
+        if not group:
+            await self._fail(draft, "Nhóm không còn tồn tại")
+            return "FAILED"
+        if not account:
+            await self._fail(draft, "Tài khoản không còn tồn tại")
+            return "FAILED"
+
+        if account["status"] == "DIE" or not account["enabled"] or account["paused_until"] == FOREVER:
+            await self._fail(draft, f"Tài khoản không khả dụng ({account['status']})")
+            return "FAILED"
+        if is_paused(account.get("paused_until")):
+            await self._note(draft, f"Chờ tài khoản hết tạm dừng ({account['paused_until']})")
+            return "WAITING"
+        if account["status"] != "LIVE":
+            await self._note(draft, f"Chờ tài khoản LIVE (hiện: {account['status']})")
+            return "WAITING"
+        if not group["can_send_messages"] or group.get("paused_until") == FOREVER or not group["enabled"]:
+            await self._fail(draft, f"Nhóm không cho phép gửi: {group.get('permission_note') or group.get('pause_reason') or 'đã tắt'}")
+            return "FAILED"
+        if is_paused(group.get("paused_until")):
+            await self._note(draft, f"Chờ nhóm hết tạm dừng ({group['paused_until']})")
+            return "WAITING"
+
+        acc_limit = account.get("daily_limit") or await self.db.get_int("ACCOUNT_DAILY_LIMIT", 20)
+        grp_limit = group.get("daily_limit") or await self.db.get_int("GROUP_DAILY_LIMIT", 5)
+        if await self.db.count_sent_today(account_id=account["id"]) >= acc_limit:
+            await self._fail(draft, f"Tài khoản đã đạt giới hạn {acc_limit} tin/ngày")
+            return "FAILED"
+        if await self.db.count_sent_today(group_id=group["id"]) >= grp_limit:
+            await self._fail(draft, f"Nhóm đã đạt giới hạn {grp_limit} tin/ngày")
+            return "FAILED"
+
+        now = datetime.now()
+        gap = await self.db.get_int("ACCOUNT_SEND_GAP_SECONDS", 90)
+        last_any = await self.db.last_sent_at(account["id"])
+        if last_any and (now - last_any).total_seconds() < gap:
+            wait = int(gap - (now - last_any).total_seconds())
+            await self._note(draft, f"Giãn cách giữa các tin của tài khoản: chờ ~{wait}s")
+            return "WAITING"
+        slowmode = int(group.get("slowmode_seconds") or 0)
+        if slowmode:
+            last_group = await self.db.last_sent_at(account["id"], group["id"])
+            if last_group and (now - last_group).total_seconds() < slowmode + 5:
+                wait = int(slowmode + 5 - (now - last_group).total_seconds())
+                await self._note(draft, f"Tuân thủ Slow Mode {slowmode}s: chờ ~{wait}s")
+                return "WAITING"
+
+        locked = await self.db.update(
+            "UPDATE draft_replies SET status='SENDING', error=NULL WHERE id=? AND status='APPROVED'", (draft_id,)
+        )
+        if not locked:
+            return "SKIPPED"
+        await self._broadcast_draft(draft_id)
+
+        account_id = int(account["id"])
+        group_id = int(group["id"])
+        try:
+            async with self.accounts.lock(account_id):
+                client = await self.accounts.get_client(account_id)
+                entity = await self.groups.resolve_entity(client, group)
+                t_min = max(1.0, await self.db.get_float("TYPING_MIN_SECONDS", 3))
+                t_max = max(t_min, await self.db.get_float("TYPING_MAX_SECONDS", 8))
+                typing_seconds = min(t_max, max(t_min, len(draft["reply_text"]) / 18)) + random.uniform(0, 1.5)
+                async with client.action(entity, "typing"):
+                    await asyncio.sleep(typing_seconds)
+                reply_to = draft["target_message_id"] if draft["action"] == "QUOTE_REPLY" else None
+                try:
+                    sent = await client.send_message(entity, draft["reply_text"], reply_to=reply_to,
+                                                     link_preview=False)
+                except errors.RPCError as exc:
+                    if reply_to and ("REPLY" in str(exc).upper() or "MSG_ID_INVALID" in str(exc).upper()):
+                        sent = await client.send_message(entity, draft["reply_text"], link_preview=False)
+                    else:
+                        raise
+        except errors.RPCError as exc:
+            kind = await self.breaker.handle(exc, account_id=account_id, group_id=group_id,
+                                             context=f"Gửi bản nháp #{draft_id}")
+            if kind in RETRYABLE_KINDS:
+                await self.db.update_fields("draft_replies", draft_id,
+                                            {"status": "APPROVED", "error": f"{kind}: sẽ thử lại sau"})
+                await self._broadcast_draft(draft_id)
+                return "RETRY"
+            await self._fail(draft, f"{type(exc).__name__}: {exc}", level="ERROR")
+            return "FAILED"
+        except (AccountError, GroupError) as exc:
+            await self._fail(draft, str(exc))
+            return "FAILED"
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Lỗi gửi bản nháp %s", draft_id)
+            await self._fail(draft, f"Lỗi không mong muốn: {exc!r}", level="ERROR")
+            return "FAILED"
+
+        await self.db.update_fields("draft_replies", draft_id, {
+            "status": "SENT", "sent_at": now_str(), "sent_message_id": sent.id, "error": None,
+        })
+        await log_activity(
+            self.db, "SEND", account_id=account_id, group_id=group_id, status="SENT",
+            topic=draft["topic_summary"], original_message=draft.get("target_message_text"),
+            reply_text=draft["reply_text"],
+            detail=f"Đã gửi bản nháp #{draft_id} ({draft['action']}) → message_id {sent.id}",
+        )
+        await self._broadcast_draft(draft_id)
+        await hub.broadcast("group", {"id": group_id})
+        await hub.broadcast("account", {"id": account_id})
+        return "SENT"

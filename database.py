@@ -1,0 +1,350 @@
+"""Tầng dữ liệu SQLite (aiosqlite) cho Telegram Multi-Account CRM.
+
+Mọi mốc thời gian được lưu dạng chuỗi giờ địa phương 'YYYY-MM-DD HH:MM:SS'
+để có thể so sánh trực tiếp bằng chuỗi trong SQL.
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Iterable
+
+import aiosqlite
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+SESSIONS_DIR = BASE_DIR / "sessions"
+UPLOADS_DIR = DATA_DIR / "uploads"
+DB_PATH = DATA_DIR / "crm.db"
+
+TIME_FMT = "%Y-%m-%d %H:%M:%S"
+FOREVER = "9999-12-31 23:59:59"
+
+
+def now_str() -> str:
+    return datetime.now().strftime(TIME_FMT)
+
+
+def today_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def shift_str(seconds: float) -> str:
+    return (datetime.now() + timedelta(seconds=seconds)).strftime(TIME_FMT)
+
+
+def parse_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, TIME_FMT)
+    except ValueError:
+        return None
+
+
+DEFAULT_SYSTEM_PROMPT = (
+    "Bạn là chuyên viên tư vấn & hỗ trợ khách hàng chính thức của doanh nghiệp, đang tham gia "
+    "các nhóm Telegram để giải đáp thắc mắc chuyên môn.\n"
+    "Phong cách: chuyên nghiệp, thân thiện, ngắn gọn (tối đa 3-4 câu), đi thẳng vào vấn đề, "
+    "không dùng biểu tượng cảm xúc quá mức.\n"
+    "Ngôn ngữ: luôn trả lời bằng đúng ngôn ngữ chủ đạo của nhóm/người hỏi "
+    "(Tiếng Việt, English, ...).\n"
+    "Chỉ trả lời khi chắc chắn về thông tin; nếu câu hỏi cần dữ liệu riêng của khách hàng, "
+    "hãy hướng dẫn họ cung cấp thông tin cần thiết một cách lịch sự."
+)
+
+DEFAULT_SETTINGS: dict[str, str] = {
+    "GEMINI_API_KEY": "",
+    "GEMINI_MODEL": "gemini-2.5-flash",
+    "AI_TEMPERATURE": "0.4",
+    "TELEGRAM_API_ID": "",
+    "TELEGRAM_API_HASH": "",
+    "ADMIN_BOT_TOKEN": "",
+    "ADMIN_CHAT_ID": "",
+    "ADMIN_NOTIFY_DRAFTS": "1",
+    "SYSTEM_PROMPT": DEFAULT_SYSTEM_PROMPT,
+    "TOPIC_WHITELIST": "",
+    "TOPIC_BLACKLIST": "",
+    "CHECK_INTERVAL_MIN": "30",
+    "CHECK_INTERVAL_MAX": "60",
+    "CONTEXT_MESSAGES": "30",
+    "MIN_NEW_MESSAGES": "5",
+    "ACCOUNT_DAILY_LIMIT": "20",
+    "GROUP_DAILY_LIMIT": "5",
+    "ACCOUNT_SEND_GAP_SECONDS": "90",
+    "TYPING_MIN_SECONDS": "3",
+    "TYPING_MAX_SECONDS": "8",
+    "DRAFT_EXPIRE_HOURS": "6",
+    "MAX_PARALLEL_GROUPS": "3",
+    "FLOOD_BUFFER_SECONDS": "30",
+    "WORKER_ENABLED": "0",
+    "AUTO_MODE_ENABLED": "0",
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS proxies (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    proxy_type  TEXT NOT NULL CHECK (proxy_type IN ('socks5', 'socks4', 'http')),
+    host        TEXT NOT NULL,
+    port        INTEGER NOT NULL,
+    username    TEXT,
+    password    TEXT,
+    rdns        INTEGER NOT NULL DEFAULT 1,
+    last_status TEXT,
+    last_checked TEXT,
+    created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS accounts (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_name  TEXT NOT NULL UNIQUE,
+    phone         TEXT,
+    api_id        INTEGER NOT NULL,
+    api_hash      TEXT NOT NULL,
+    proxy_id      INTEGER REFERENCES proxies(id) ON DELETE SET NULL,
+    tg_user_id    INTEGER,
+    first_name    TEXT,
+    last_name     TEXT,
+    username      TEXT,
+    bio           TEXT,
+    status        TEXT NOT NULL DEFAULT 'NEW',
+    status_detail TEXT,
+    spam_status   TEXT NOT NULL DEFAULT 'UNKNOWN',
+    spam_detail   TEXT,
+    daily_limit   INTEGER,
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    paused_until  TEXT,
+    pause_reason  TEXT,
+    last_checked  TEXT,
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS groups (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_ref          TEXT NOT NULL,
+    tg_chat_id        INTEGER NOT NULL UNIQUE,
+    title             TEXT,
+    username          TEXT,
+    tag               TEXT,
+    account_id        INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    members_count     INTEGER,
+    slowmode_seconds  INTEGER NOT NULL DEFAULT 0,
+    can_send_messages INTEGER NOT NULL DEFAULT 1,
+    permission_note   TEXT,
+    banned_rights_json TEXT,
+    auto_mode         INTEGER NOT NULL DEFAULT 0,
+    enabled           INTEGER NOT NULL DEFAULT 1,
+    daily_limit       INTEGER,
+    last_seen_msg_id  INTEGER NOT NULL DEFAULT 0,
+    last_checked_at   TEXT,
+    next_check_at     TEXT,
+    paused_until      TEXT,
+    pause_reason      TEXT,
+    last_inspected_at TEXT,
+    created_at        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS draft_replies (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id            INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+    account_id          INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    action              TEXT NOT NULL CHECK (action IN ('QUOTE_REPLY', 'GENERAL_CHAT')),
+    topic_summary       TEXT,
+    target_message_id   INTEGER,
+    target_message_text TEXT,
+    target_sender       TEXT,
+    reply_text          TEXT NOT NULL,
+    status              TEXT NOT NULL DEFAULT 'PENDING',
+    error               TEXT,
+    decided_by          TEXT,
+    sent_message_id     INTEGER,
+    created_at          TEXT NOT NULL,
+    decided_at          TEXT,
+    sent_at             TEXT
+);
+
+CREATE TABLE IF NOT EXISTS activity_logs (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at       TEXT NOT NULL,
+    level            TEXT NOT NULL DEFAULT 'INFO',
+    event            TEXT NOT NULL,
+    account_id       INTEGER,
+    group_id         INTEGER,
+    topic            TEXT,
+    original_message TEXT,
+    reply_text       TEXT,
+    status           TEXT,
+    detail           TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_drafts_status ON draft_replies(status);
+CREATE INDEX IF NOT EXISTS idx_drafts_sent ON draft_replies(account_id, group_id, sent_at);
+CREATE INDEX IF NOT EXISTS idx_logs_created ON activity_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_groups_next ON groups(next_check_at);
+"""
+
+
+class Database:
+    """Wrapper mỏng quanh một kết nối aiosqlite dùng chung."""
+
+    def __init__(self, path: Path = DB_PATH) -> None:
+        self.path = path
+        self._conn: aiosqlite.Connection | None = None
+        self._write_lock = asyncio.Lock()
+
+    async def connect(self) -> None:
+        for folder in (DATA_DIR, SESSIONS_DIR, UPLOADS_DIR):
+            folder.mkdir(parents=True, exist_ok=True)
+        self._conn = await aiosqlite.connect(self.path)
+        self._conn.row_factory = aiosqlite.Row
+        await self._conn.execute("PRAGMA journal_mode=WAL")
+        await self._conn.execute("PRAGMA foreign_keys=ON")
+        await self._conn.execute("PRAGMA busy_timeout=5000")
+        await self._conn.executescript(SCHEMA)
+        await self._conn.executemany(
+            "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
+            list(DEFAULT_SETTINGS.items()),
+        )
+        await self._conn.commit()
+
+    async def close(self) -> None:
+        if self._conn is not None:
+            await self._conn.close()
+            self._conn = None
+
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            raise RuntimeError("Database chưa được kết nối")
+        return self._conn
+
+    # ------------------------------------------------------------------ core
+    async def execute(self, sql: str, params: Iterable[Any] = ()) -> aiosqlite.Cursor:
+        async with self._write_lock:
+            cursor = await self.conn.execute(sql, tuple(params))
+            await self.conn.commit()
+            return cursor
+
+    async def insert(self, sql: str, params: Iterable[Any] = ()) -> int:
+        cursor = await self.execute(sql, params)
+        return int(cursor.lastrowid)
+
+    async def update(self, sql: str, params: Iterable[Any] = ()) -> int:
+        cursor = await self.execute(sql, params)
+        return int(cursor.rowcount)
+
+    async def fetchone(self, sql: str, params: Iterable[Any] = ()) -> dict[str, Any] | None:
+        async with self.conn.execute(sql, tuple(params)) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else None
+
+    async def fetchall(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
+        async with self.conn.execute(sql, tuple(params)) as cursor:
+            rows = await cursor.fetchall()
+            return [dict(r) for r in rows]
+
+    async def fetchval(self, sql: str, params: Iterable[Any] = (), default: Any = None) -> Any:
+        async with self.conn.execute(sql, tuple(params)) as cursor:
+            row = await cursor.fetchone()
+            return row[0] if row and row[0] is not None else default
+
+    async def update_fields(self, table: str, row_id: int, fields: dict[str, Any]) -> int:
+        allowed_tables = {"accounts", "groups", "proxies", "draft_replies"}
+        if table not in allowed_tables:
+            raise ValueError(f"Bảng không hợp lệ: {table}")
+        if not fields:
+            return 0
+        for key in fields:
+            if not key.replace("_", "").isalnum():
+                raise ValueError(f"Tên cột không hợp lệ: {key}")
+        assignments = ", ".join(f"{key}=?" for key in fields)
+        return await self.update(
+            f"UPDATE {table} SET {assignments} WHERE id=?", [*fields.values(), row_id]
+        )
+
+    # -------------------------------------------------------------- settings
+    async def get_settings(self) -> dict[str, str]:
+        rows = await self.fetchall("SELECT key, value FROM settings")
+        result = dict(DEFAULT_SETTINGS)
+        result.update({r["key"]: r["value"] for r in rows})
+        return result
+
+    async def get_setting(self, key: str, default: str = "") -> str:
+        value = await self.fetchval("SELECT value FROM settings WHERE key=?", (key,))
+        if value is None:
+            return DEFAULT_SETTINGS.get(key, default)
+        return str(value)
+
+    async def get_int(self, key: str, default: int = 0) -> int:
+        try:
+            return int(float((await self.get_setting(key, str(default))).strip()))
+        except (TypeError, ValueError):
+            return default
+
+    async def get_float(self, key: str, default: float = 0.0) -> float:
+        try:
+            return float((await self.get_setting(key, str(default))).strip())
+        except (TypeError, ValueError):
+            return default
+
+    async def get_bool(self, key: str, default: bool = False) -> bool:
+        value = (await self.get_setting(key, "1" if default else "0")).strip().lower()
+        return value in {"1", "true", "yes", "on"}
+
+    async def set_settings(self, values: dict[str, Any]) -> None:
+        async with self._write_lock:
+            await self.conn.executemany(
+                "INSERT INTO settings(key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [(k, "" if v is None else str(v)) for k, v in values.items()],
+            )
+            await self.conn.commit()
+
+    # --------------------------------------------------------------- helpers
+    async def get_account(self, account_id: int | None) -> dict[str, Any] | None:
+        if account_id is None:
+            return None
+        return await self.fetchone("SELECT * FROM accounts WHERE id=?", (account_id,))
+
+    async def get_group(self, group_id: int | None) -> dict[str, Any] | None:
+        if group_id is None:
+            return None
+        return await self.fetchone("SELECT * FROM groups WHERE id=?", (group_id,))
+
+    async def get_proxy(self, proxy_id: int | None) -> dict[str, Any] | None:
+        if proxy_id is None:
+            return None
+        return await self.fetchone("SELECT * FROM proxies WHERE id=?", (proxy_id,))
+
+    async def count_sent_today(
+        self, account_id: int | None = None, group_id: int | None = None
+    ) -> int:
+        sql = "SELECT COUNT(*) FROM draft_replies WHERE status='SENT' AND substr(sent_at,1,10)=?"
+        params: list[Any] = [today_str()]
+        if account_id is not None:
+            sql += " AND account_id=?"
+            params.append(account_id)
+        if group_id is not None:
+            sql += " AND group_id=?"
+            params.append(group_id)
+        return int(await self.fetchval(sql, params, 0))
+
+    async def last_sent_at(
+        self, account_id: int, group_id: int | None = None
+    ) -> datetime | None:
+        sql = "SELECT MAX(sent_at) FROM draft_replies WHERE status='SENT' AND account_id=?"
+        params: list[Any] = [account_id]
+        if group_id is not None:
+            sql += " AND group_id=?"
+            params.append(group_id)
+        return parse_time(await self.fetchval(sql, params))
+
+
+db = Database()

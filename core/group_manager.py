@@ -1,0 +1,374 @@
+"""Quản lý nhóm theo dõi: thêm/xoá, gắn tag, gán tài khoản, đọc quyền & Slow Mode."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import re
+from datetime import datetime, timezone
+from typing import Any
+
+from telethon import TelegramClient, errors, functions, types, utils
+
+from core.account_manager import AccountError, AccountManager
+from core.events import hub, log_activity
+from core.safety import CircuitBreaker
+from database import Database, now_str, shift_str
+
+logger = logging.getLogger("crm.groups")
+
+INVITE_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)/(?:joinchat/|\+)([A-Za-z0-9_\-]+)",
+    re.IGNORECASE,
+)
+LINK_USERNAME_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)/(?:s/)?([A-Za-z][A-Za-z0-9_]{3,31})(?:[/?].*)?$",
+    re.IGNORECASE,
+)
+USERNAME_RE = re.compile(r"^@?([A-Za-z][A-Za-z0-9_]{3,31})$")
+
+
+class GroupError(Exception):
+    pass
+
+
+def parse_chat_ref(ref: str) -> tuple[str, str | int]:
+    ref = (ref or "").strip()
+    if not ref:
+        raise GroupError("Link/username nhóm trống")
+    if m := INVITE_RE.match(ref):
+        return "invite", m.group(1)
+    if m := LINK_USERNAME_RE.match(ref):
+        return "username", m.group(1)
+    if re.fullmatch(r"-?\d+", ref):
+        return "id", int(ref)
+    if m := USERNAME_RE.match(ref):
+        return "username", m.group(1)
+    raise GroupError(f"Không nhận dạng được nhóm: {ref}")
+
+
+def _rights_dict(rights: types.ChatBannedRights | None) -> dict[str, Any]:
+    if rights is None:
+        return {}
+    data = rights.to_dict()
+    data.pop("_", None)
+    until = data.get("until_date")
+    if isinstance(until, datetime):
+        data["until_date"] = until.isoformat()
+    return data
+
+
+def _blocks_text(rights: types.ChatBannedRights | None, check_until: bool) -> bool:
+    if rights is None:
+        return False
+    blocked = bool(rights.send_messages or getattr(rights, "send_plain", False) or rights.view_messages)
+    if not blocked:
+        return False
+    if check_until and rights.until_date:
+        until = rights.until_date
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        if until.year < 2037 and until <= datetime.now(timezone.utc):
+            return False
+    return True
+
+
+GROUP_SELECT = """
+SELECT g.*,
+       COALESCE(a.first_name || COALESCE(' ' || a.last_name, ''), a.phone, a.session_name) AS account_label,
+       a.status AS account_status,
+       (SELECT COUNT(*) FROM draft_replies d WHERE d.group_id=g.id AND d.status='SENT'
+          AND substr(d.sent_at,1,10)=?) AS sent_today,
+       (SELECT COUNT(*) FROM draft_replies d WHERE d.group_id=g.id AND d.status='PENDING') AS pending_drafts
+FROM groups g
+LEFT JOIN accounts a ON a.id = g.account_id
+"""
+
+
+class GroupManager:
+    def __init__(self, db: Database, accounts: AccountManager, breaker: CircuitBreaker) -> None:
+        self.db = db
+        self.accounts = accounts
+        self.breaker = breaker
+
+    async def list_groups(self) -> list[dict[str, Any]]:
+        return await self.db.fetchall(GROUP_SELECT + " ORDER BY g.id DESC", (datetime.now().strftime("%Y-%m-%d"),))
+
+    async def get_group_full(self, group_id: int) -> dict[str, Any] | None:
+        return await self.db.fetchone(GROUP_SELECT + " WHERE g.id=?", (datetime.now().strftime("%Y-%m-%d"), group_id))
+
+    # ------------------------------------------------------------ resolve
+    async def _resolve_new(self, client: TelegramClient, chat_ref: str, join: bool) -> Any:
+        kind, value = parse_chat_ref(chat_ref)
+        if kind == "invite":
+            try:
+                invite = await client(functions.messages.CheckChatInviteRequest(hash=str(value)))
+            except (errors.InviteHashExpiredError, errors.InviteHashInvalidError) as exc:
+                raise GroupError("Link mời đã hết hạn hoặc không hợp lệ") from exc
+            if isinstance(invite, types.ChatInviteAlready):
+                return invite.chat
+            if not join:
+                raise GroupError("Tài khoản chưa là thành viên nhóm (bật 'Tham gia nhóm' để join)")
+            try:
+                updates = await client(functions.messages.ImportChatInviteRequest(hash=str(value)))
+                if updates.chats:
+                    return updates.chats[0]
+            except errors.UserAlreadyParticipantError:
+                invite = await client(functions.messages.CheckChatInviteRequest(hash=str(value)))
+                if isinstance(invite, (types.ChatInviteAlready, types.ChatInvitePeek)):
+                    return invite.chat
+            except errors.InviteRequestSentError as exc:
+                raise GroupError("Nhóm yêu cầu admin duyệt; đã gửi yêu cầu tham gia, thử lại sau khi được duyệt") from exc
+            raise GroupError("Không tham gia được nhóm qua link mời")
+
+        try:
+            entity = await client.get_entity(value)
+        except (ValueError, errors.UsernameNotOccupiedError, errors.UsernameInvalidError) as exc:
+            raise GroupError(f"Không tìm thấy nhóm: {value}") from exc
+        if isinstance(entity, types.User):
+            raise GroupError("Đây là người dùng, không phải nhóm")
+        if isinstance(entity, types.Channel) and entity.left:
+            if not join:
+                raise GroupError("Tài khoản chưa là thành viên nhóm (bật 'Tham gia nhóm' để join)")
+            updates = await client(functions.channels.JoinChannelRequest(entity))
+            for chat in getattr(updates, "chats", []):
+                if chat.id == entity.id:
+                    return chat
+            entity = await client.get_entity(entity.id)
+        return entity
+
+    async def resolve_entity(self, client: TelegramClient, group: dict[str, Any]) -> Any:
+        """Lấy entity nhóm theo tg_chat_id (cache session), fallback username/dialogs."""
+        try:
+            return await client.get_entity(int(group["tg_chat_id"]))
+        except ValueError:
+            pass
+        if group.get("username"):
+            try:
+                return await client.get_entity(group["username"])
+            except ValueError:
+                pass
+        await client.get_dialogs(limit=None)
+        try:
+            return await client.get_entity(int(group["tg_chat_id"]))
+        except ValueError as exc:
+            raise GroupError("Tài khoản phụ trách không thấy nhóm này (chưa tham gia?)") from exc
+
+    # -------------------------------------------------------- permissions
+    async def read_permissions(self, client: TelegramClient, entity: Any) -> dict[str, Any]:
+        info: dict[str, Any] = {
+            "title": getattr(entity, "title", None),
+            "username": getattr(entity, "username", None),
+            "slowmode_seconds": 0,
+            "can_send_messages": 1,
+            "permission_note": "Có thể gửi tin",
+            "members_count": None,
+            "rights": {},
+        }
+        if isinstance(entity, (types.ChatForbidden, types.ChannelForbidden)):
+            info.update(can_send_messages=0, permission_note="Đã bị xoá khỏi nhóm / nhóm bị cấm")
+            return info
+
+        if isinstance(entity, types.Channel):
+            full = await client(functions.channels.GetFullChannelRequest(entity))
+            for chat in full.chats:
+                if chat.id == entity.id:
+                    entity = chat
+            raw_slow = int(getattr(full.full_chat, "slowmode_seconds", 0) or 0)
+            info["members_count"] = getattr(full.full_chat, "participants_count", None)
+            is_admin = bool(entity.creator or entity.admin_rights)
+            info["rights"] = {
+                "default_banned_rights": _rights_dict(entity.default_banned_rights),
+                "my_banned_rights": _rights_dict(entity.banned_rights),
+                "is_admin": is_admin,
+                "raw_slowmode_seconds": raw_slow,
+                "broadcast": bool(entity.broadcast),
+            }
+            info["slowmode_seconds"] = 0 if is_admin else raw_slow
+            if entity.left:
+                info.update(can_send_messages=0, permission_note="Tài khoản chưa tham gia / đã rời nhóm")
+            elif entity.broadcast and not (
+                entity.creator or (entity.admin_rights and entity.admin_rights.post_messages)
+            ):
+                info.update(can_send_messages=0, permission_note="Kênh broadcast: chỉ admin được đăng")
+            elif not is_admin and _blocks_text(entity.default_banned_rights, check_until=False):
+                info.update(can_send_messages=0, permission_note="Nhóm đang khoá gửi tin cho thành viên")
+            elif not is_admin and _blocks_text(entity.banned_rights, check_until=True):
+                info.update(can_send_messages=0, permission_note="Tài khoản bị admin hạn chế gửi tin")
+            elif raw_slow and not is_admin:
+                info["permission_note"] = f"Slow Mode {raw_slow}s"
+            return info
+
+        if isinstance(entity, types.Chat):
+            full = await client(functions.messages.GetFullChatRequest(entity.id))
+            for chat in full.chats:
+                if chat.id == entity.id:
+                    entity = chat
+            info["members_count"] = getattr(entity, "participants_count", None)
+            is_admin = bool(entity.creator or entity.admin_rights)
+            info["rights"] = {
+                "default_banned_rights": _rights_dict(entity.default_banned_rights),
+                "is_admin": is_admin,
+            }
+            if entity.deactivated:
+                info.update(can_send_messages=0, permission_note="Nhóm đã bị nâng cấp/vô hiệu hoá")
+            elif entity.left:
+                info.update(can_send_messages=0, permission_note="Tài khoản đã rời nhóm")
+            elif not is_admin and _blocks_text(entity.default_banned_rights, check_until=False):
+                info.update(can_send_messages=0, permission_note="Nhóm đang khoá gửi tin cho thành viên")
+            return info
+
+        raise GroupError("Đối tượng không phải nhóm/kênh")
+
+    # ----------------------------------------------------------------- CRUD
+    async def add_group(
+        self,
+        chat_ref: str,
+        account_id: int,
+        tag: str | None = None,
+        join: bool = False,
+        auto_mode: bool = False,
+        daily_limit: int | None = None,
+    ) -> dict[str, Any]:
+        acc = await self.db.get_account(account_id)
+        if not acc:
+            raise GroupError("Tài khoản phụ trách không tồn tại")
+        try:
+            async with self.accounts.lock(account_id):
+                client = await self.accounts.get_client(account_id)
+                entity = await self._resolve_new(client, chat_ref, join)
+                perms = await self.read_permissions(client, entity)
+        except errors.RPCError as exc:
+            await self.breaker.handle(exc, account_id=account_id, context=f"Thêm nhóm {chat_ref}")
+            raise GroupError(f"Lỗi Telegram: {exc}") from exc
+        except AccountError as exc:
+            raise GroupError(str(exc)) from exc
+
+        tg_chat_id = utils.get_peer_id(entity)
+        existing = await self.db.fetchone("SELECT id FROM groups WHERE tg_chat_id=?", (tg_chat_id,))
+        fields = {
+            "chat_ref": chat_ref.strip(),
+            "title": perms["title"],
+            "username": perms["username"],
+            "tag": (tag or "").strip() or None,
+            "account_id": account_id,
+            "members_count": perms["members_count"],
+            "slowmode_seconds": perms["slowmode_seconds"],
+            "can_send_messages": perms["can_send_messages"],
+            "permission_note": perms["permission_note"],
+            "banned_rights_json": json.dumps(perms["rights"], ensure_ascii=False, default=str),
+            "auto_mode": 1 if auto_mode else 0,
+            "daily_limit": daily_limit,
+            "last_inspected_at": now_str(),
+        }
+        if existing:
+            group_id = existing["id"]
+            await self.db.update_fields("groups", group_id, fields)
+        else:
+            columns = ", ".join(["tg_chat_id", "next_check_at", "created_at", *fields.keys()])
+            placeholders = ", ".join("?" for _ in range(len(fields) + 3))
+            group_id = await self.db.insert(
+                f"INSERT INTO groups({columns}) VALUES ({placeholders})",
+                [tg_chat_id, shift_str(random.uniform(60, 300)), now_str(), *fields.values()],
+            )
+        await log_activity(
+            self.db, "ADD_GROUP", account_id=account_id, group_id=group_id, status="OK",
+            detail=f"{perms['title']} | {perms['permission_note']}",
+        )
+        await hub.broadcast("group", {"id": group_id})
+        group = await self.get_group_full(group_id)
+        assert group is not None
+        return group
+
+    async def inspect_group(self, group_id: int) -> dict[str, Any]:
+        group = await self.db.get_group(group_id)
+        if not group:
+            raise GroupError("Nhóm không tồn tại")
+        if not group.get("account_id"):
+            raise GroupError("Nhóm chưa được gán tài khoản phụ trách")
+        account_id = int(group["account_id"])
+        try:
+            async with self.accounts.lock(account_id):
+                client = await self.accounts.get_client(account_id)
+                entity = await self.resolve_entity(client, group)
+                perms = await self.read_permissions(client, entity)
+        except errors.RPCError as exc:
+            await self.breaker.handle(exc, account_id=account_id, group_id=group_id, context="Kiểm tra quyền nhóm")
+            raise GroupError(f"Lỗi Telegram: {exc}") from exc
+        except AccountError as exc:
+            raise GroupError(str(exc)) from exc
+
+        fields: dict[str, Any] = {
+            "title": perms["title"] or group["title"],
+            "username": perms["username"],
+            "members_count": perms["members_count"],
+            "slowmode_seconds": perms["slowmode_seconds"],
+            "can_send_messages": perms["can_send_messages"],
+            "permission_note": perms["permission_note"],
+            "banned_rights_json": json.dumps(perms["rights"], ensure_ascii=False, default=str),
+            "last_inspected_at": now_str(),
+        }
+        if perms["can_send_messages"] and group.get("pause_reason") and "Forbidden" in str(group["pause_reason"]):
+            fields.update(paused_until=None, pause_reason=None)
+        await self.db.update_fields("groups", group_id, fields)
+        await log_activity(
+            self.db, "INSPECT_GROUP", account_id=account_id, group_id=group_id,
+            status="CAN_SEND" if perms["can_send_messages"] else "READ_ONLY",
+            detail=perms["permission_note"],
+        )
+        await hub.broadcast("group", {"id": group_id})
+        result = await self.get_group_full(group_id)
+        assert result is not None
+        return result
+
+    async def inspect_all(self) -> list[dict[str, Any]]:
+        results = []
+        for group in await self.db.fetchall("SELECT id FROM groups WHERE account_id IS NOT NULL"):
+            try:
+                g = await self.inspect_group(group["id"])
+                results.append({"id": group["id"], "ok": True, "note": g.get("permission_note")})
+            except GroupError as exc:
+                results.append({"id": group["id"], "ok": False, "error": str(exc)})
+            await asyncio.sleep(random.uniform(1.5, 4))
+        return results
+
+    async def update_group(self, group_id: int, data: dict[str, Any]) -> dict[str, Any]:
+        allowed = {"tag", "account_id", "auto_mode", "enabled", "daily_limit"}
+        fields = {k: v for k, v in data.items() if k in allowed}
+        if "account_id" in fields:
+            if fields["account_id"] in ("", None):
+                fields["account_id"] = None
+            else:
+                fields["account_id"] = int(fields["account_id"])
+                if not await self.db.get_account(fields["account_id"]):
+                    raise GroupError("Tài khoản không tồn tại")
+        for key in ("auto_mode", "enabled"):
+            if key in fields:
+                fields[key] = 1 if fields[key] in (True, 1, "1", "true", "on") else 0
+        if "daily_limit" in fields:
+            fields["daily_limit"] = int(fields["daily_limit"]) if str(fields["daily_limit"]).strip() not in ("", "None") else None
+        if "tag" in fields:
+            fields["tag"] = (fields["tag"] or "").strip() or None
+        await self.db.update_fields("groups", group_id, fields)
+        await hub.broadcast("group", {"id": group_id})
+        group = await self.get_group_full(group_id)
+        if not group:
+            raise GroupError("Nhóm không tồn tại")
+        return group
+
+    async def delete_group(self, group_id: int, leave: bool = False) -> None:
+        group = await self.db.get_group(group_id)
+        if not group:
+            return
+        if leave and group.get("account_id"):
+            try:
+                client = await self.accounts.get_client(int(group["account_id"]))
+                entity = await self.resolve_entity(client, group)
+                await client.delete_dialog(entity)
+            except (AccountError, GroupError, errors.RPCError) as exc:
+                logger.warning("Không rời được nhóm %s: %s", group_id, exc)
+        await self.db.update("DELETE FROM groups WHERE id=?", (group_id,))
+        await log_activity(self.db, "DELETE_GROUP", status="DELETED",
+                           detail=f"Xoá nhóm {group.get('title') or group['chat_ref']}")
+        await hub.broadcast("group", {"id": group_id, "deleted": True})
