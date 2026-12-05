@@ -5,6 +5,11 @@ và soạn gợi ý trả lời, nhân viên duyệt trước khi gửi, Circuit
 
 ## Cài đặt & chạy
 
+**Cách nhanh nhất (Windows):** double-click **`start.bat`**. Lần đầu nó tự tạo môi trường ảo,
+cài thư viện, mở trình duyệt; nếu server đã chạy thì chỉ mở lại trình duyệt (không mở trùng).
+
+Hoặc chạy thủ công:
+
 ```powershell
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
@@ -12,6 +17,22 @@ python -m venv .venv
 ```
 
 Mở <http://127.0.0.1:8000> (đổi cổng bằng biến môi trường `CRM_PORT`). Server chỉ lắng nghe localhost.
+
+### Bảo mật Dashboard (khuyến nghị)
+
+Mặc định Dashboard **chạy chế độ mở** (không hỏi mật khẩu) để tiện dùng trên localhost.
+Vào tab **⚙️ Cài đặt → 🔒 Bảo mật Dashboard** để đặt mật khẩu. Khi đã đặt, mọi truy cập đều
+phải đăng nhập (mật khẩu băm PBKDF2, phiên ký bằng HMAC, hết hạn sau `SESSION_HOURS` giờ).
+Bắt buộc đặt mật khẩu nếu mở tool ra ngoài localhost.
+
+### Tính năng tiện ích khác
+
+- **Biểu đồ & CSV**: tab Tổng quan có biểu đồ tin gửi/phân tích 14 ngày và top nhóm hôm nay;
+  tab Nhật ký có nút **⬇ Xuất CSV**.
+- **Mẫu trả lời nhanh**: tab Duyệt tin → **💬 Mẫu trả lời** để tạo/sửa mẫu; khi duyệt có thể chèn
+  mẫu vào bản nháp.
+- **Cấu hình AI riêng theo nhóm**: tab Nhóm → nút **🧠 AI** để đặt System Prompt / Whitelist /
+  Blacklist riêng cho từng nhóm (bỏ trống = dùng cấu hình chung).
 
 ## Thiết lập lần đầu (tab ⚙️ Cài đặt)
 

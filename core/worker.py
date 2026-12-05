@@ -286,6 +286,9 @@ class Worker:
                 pinned_text=pinned_text,
                 messages=messages,
                 new_since_id=last_seen,
+                override_system_prompt=group.get("ai_system_prompt"),
+                override_whitelist=group.get("ai_whitelist"),
+                override_blacklist=group.get("ai_blacklist"),
             )
         except AIError as exc:
             await log_activity(self.db, "ANALYZE", level="ERROR", account_id=account_id, group_id=group_id,

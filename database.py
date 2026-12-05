@@ -80,6 +80,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "FLOOD_BUFFER_SECONDS": "30",
     "WORKER_ENABLED": "0",
     "AUTO_MODE_ENABLED": "0",
+    # Bảo mật Dashboard
+    "DASHBOARD_PASSWORD_HASH": "",   # trống = không bắt đăng nhập (chế độ mở, chỉ localhost)
+    "AUTH_SECRET": "",               # tự sinh ngẫu nhiên lần đầu chạy
+    "SESSION_HOURS": "24",           # thời hạn phiên đăng nhập
 }
 
 SCHEMA = """
@@ -148,6 +152,9 @@ CREATE TABLE IF NOT EXISTS groups (
     paused_until      TEXT,
     pause_reason      TEXT,
     last_inspected_at TEXT,
+    ai_system_prompt  TEXT,
+    ai_whitelist      TEXT,
+    ai_blacklist      TEXT,
     created_at        TEXT NOT NULL
 );
 
@@ -184,6 +191,13 @@ CREATE TABLE IF NOT EXISTS activity_logs (
     detail           TEXT
 );
 
+CREATE TABLE IF NOT EXISTS canned_replies (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    title      TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_drafts_status ON draft_replies(status);
 CREATE INDEX IF NOT EXISTS idx_drafts_sent ON draft_replies(account_id, group_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_logs_created ON activity_logs(created_at);
@@ -213,6 +227,22 @@ class Database:
             list(DEFAULT_SETTINGS.items()),
         )
         await self._conn.commit()
+        await self._migrate()
+
+    async def _migrate(self) -> None:
+        """Nâng cấp CSDL đã tồn tại từ phiên bản cũ (thêm cột/sinh khoá còn thiếu)."""
+        import secrets
+
+        # Thêm cột cấu hình AI riêng theo nhóm nếu DB cũ chưa có.
+        cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(groups)")}
+        for col in ("ai_system_prompt", "ai_whitelist", "ai_blacklist"):
+            if col not in cols:
+                await self._conn.execute(f"ALTER TABLE groups ADD COLUMN {col} TEXT")
+        await self._conn.commit()
+
+        # Sinh AUTH_SECRET ngẫu nhiên lần đầu để ký cookie phiên đăng nhập.
+        if not (await self.get_setting("AUTH_SECRET")).strip():
+            await self.set_settings({"AUTH_SECRET": secrets.token_hex(32)})
 
     async def close(self) -> None:
         if self._conn is not None:

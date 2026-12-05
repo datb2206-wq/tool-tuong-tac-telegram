@@ -145,10 +145,24 @@ class AIEngine:
         pinned_text: str | None,
         messages: list[ChatMessage],
         new_since_id: int,
+        override_system_prompt: str | None = None,
+        override_whitelist: str | None = None,
+        override_blacklist: str | None = None,
     ) -> AIDecision:
         settings = await self.db.get_settings()
-        whitelist = parse_keywords(settings.get("TOPIC_WHITELIST"))
-        blacklist = parse_keywords(settings.get("TOPIC_BLACKLIST"))
+        # Ưu tiên cấu hình riêng của nhóm (nếu có), ngược lại dùng cấu hình chung.
+        whitelist = parse_keywords(
+            override_whitelist if override_whitelist and override_whitelist.strip()
+            else settings.get("TOPIC_WHITELIST")
+        )
+        blacklist = parse_keywords(
+            override_blacklist if override_blacklist and override_blacklist.strip()
+            else settings.get("TOPIC_BLACKLIST")
+        )
+        system_prompt = (
+            override_system_prompt if override_system_prompt and override_system_prompt.strip()
+            else settings.get("SYSTEM_PROMPT")
+        ) or ""
         model = (settings.get("GEMINI_MODEL") or "gemini-2.5-flash").strip()
         try:
             temperature = float(settings.get("AI_TEMPERATURE") or 0.4)
@@ -165,7 +179,7 @@ class AIEngine:
             new_since_id=new_since_id,
         )
         config = genai_types.GenerateContentConfig(
-            system_instruction=(settings.get("SYSTEM_PROMPT") or "").strip() + "\n" + HARD_RULES,
+            system_instruction=system_prompt.strip() + "\n" + HARD_RULES,
             response_mime_type="application/json",
             response_schema=AIDecision,
             temperature=temperature,

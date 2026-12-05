@@ -5,6 +5,8 @@ Chạy:  python main.py   →  mở http://127.0.0.1:8000
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import logging
 import os
 import sys
@@ -16,17 +18,21 @@ from typing import Any, Optional
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from core.account_manager import AccountError, AccountManager
 from core.ai_engine import AIEngine
+from core.auth import COOKIE_NAME, create_token, hash_password, verify_password, verify_token
 from core.events import LOG_SELECT, hub, log_activity
 from core.group_manager import GroupError, GroupManager
 from core.safety import AdminNotifier, CircuitBreaker
 from core.worker import DRAFT_SELECT, Worker
 from database import BASE_DIR, DEFAULT_SETTINGS, UPLOADS_DIR, db, now_str, today_str
+
+# Khoá cài đặt nhạy cảm không cho ghi qua API cài đặt chung.
+SENSITIVE_SETTINGS = {"DASHBOARD_PASSWORD_HASH", "AUTH_SECRET"}
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -85,6 +91,85 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Telegram CRM & AI Support Copilot", lifespan=lifespan)
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+# ------------------------------------------------------------------ auth
+PUBLIC_PATHS = {"/login", "/api/auth/login", "/api/auth/status"}
+
+
+async def _is_authenticated(request_or_ws: Any) -> tuple[bool, bool]:
+    """Trả về (bắt_buộc_đăng_nhập, đã_đăng_nhập)."""
+    pw_hash = (await db.get_setting("DASHBOARD_PASSWORD_HASH")).strip()
+    if not pw_hash:
+        return False, True  # chế độ mở: không bắt đăng nhập
+    secret = await db.get_setting("AUTH_SECRET")
+    token = request_or_ws.cookies.get(COOKIE_NAME)
+    return True, verify_token(token, secret)
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if path in PUBLIC_PATHS or path == "/favicon.ico":
+        return await call_next(request)
+    required, authed = await _is_authenticated(request)
+    if required and not authed:
+        if path.startswith("/api/"):
+            return JSONResponse(status_code=401, content={"detail": "Chưa đăng nhập hoặc phiên đã hết hạn"})
+        return RedirectResponse("/login", status_code=302)
+    return await call_next(request)
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request, "login.html", {})
+
+
+@app.get("/api/auth/status")
+async def auth_status(request: Request) -> dict[str, Any]:
+    required, authed = await _is_authenticated(request)
+    return {"auth_required": required, "authenticated": authed}
+
+
+@app.post("/api/auth/login")
+async def auth_login(payload: dict[str, Any]) -> JSONResponse:
+    pw_hash = (await db.get_setting("DASHBOARD_PASSWORD_HASH")).strip()
+    if not pw_hash:
+        return JSONResponse({"ok": True, "note": "Chưa đặt mật khẩu, chế độ mở"})
+    if not verify_password(str(payload.get("password", "")), pw_hash):
+        await log_activity(db, "AUTH", level="WARNING", status="LOGIN_FAILED", detail="Đăng nhập Dashboard thất bại")
+        return JSONResponse(status_code=401, content={"detail": "Mật khẩu không đúng"})
+    hours = await db.get_float("SESSION_HOURS", 24)
+    token = create_token(await db.get_setting("AUTH_SECRET"), hours)
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(COOKIE_NAME, token, httponly=True, samesite="lax",
+                    max_age=int(hours * 3600), path="/")
+    return resp
+
+
+@app.post("/api/auth/logout")
+async def auth_logout() -> JSONResponse:
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE_NAME, path="/")
+    return resp
+
+
+@app.post("/api/auth/set-password")
+async def auth_set_password(payload: dict[str, Any]) -> dict[str, Any]:
+    current = str(payload.get("current_password", ""))
+    new = str(payload.get("new_password", ""))
+    existing = (await db.get_setting("DASHBOARD_PASSWORD_HASH")).strip()
+    if existing and not verify_password(current, existing):
+        raise HTTPException(400, "Mật khẩu hiện tại không đúng")
+    if new:
+        if len(new) < 4:
+            raise HTTPException(400, "Mật khẩu mới tối thiểu 4 ký tự")
+        await db.set_settings({"DASHBOARD_PASSWORD_HASH": hash_password(new)})
+        detail = "Đã đặt/đổi mật khẩu Dashboard"
+    else:
+        await db.set_settings({"DASHBOARD_PASSWORD_HASH": ""})
+        detail = "Đã TẮT đăng nhập Dashboard (chế độ mở)"
+    await log_activity(db, "AUTH", status="PASSWORD_CHANGED", detail=detail)
+    return {"ok": True, "detail": detail, "protected": bool(new)}
 
 
 @app.exception_handler(AccountError)
@@ -167,6 +252,10 @@ async def index(request: Request) -> HTMLResponse:
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
+    required, authed = await _is_authenticated(ws)
+    if required and not authed:
+        await ws.close(code=4401)
+        return
     await hub.register(ws)
     try:
         await ws.send_json({"type": "hello", "data": {"time": now_str()}})
@@ -626,13 +715,19 @@ async def clear_logs() -> dict[str, Any]:
 
 # ----------------------------------------------------------------- settings
 @app.get("/api/settings")
-async def get_settings() -> dict[str, str]:
-    return await db.get_settings()
+async def get_settings() -> dict[str, Any]:
+    data = await db.get_settings()
+    protected = bool(data.get("DASHBOARD_PASSWORD_HASH", "").strip())
+    for key in SENSITIVE_SETTINGS:
+        data.pop(key, None)
+    data["DASHBOARD_PROTECTED"] = "1" if protected else "0"
+    return data
 
 
 @app.post("/api/settings")
 async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
-    values = {k: v for k, v in payload.items() if k in DEFAULT_SETTINGS}
+    # Không cho ghi khoá nhạy cảm (mật khẩu/secret) qua API cài đặt chung.
+    values = {k: v for k, v in payload.items() if k in DEFAULT_SETTINGS and k not in SENSITIVE_SETTINGS}
     int_keys = {
         "CHECK_INTERVAL_MIN", "CHECK_INTERVAL_MAX", "CONTEXT_MESSAGES", "MIN_NEW_MESSAGES",
         "ACCOUNT_DAILY_LIMIT", "GROUP_DAILY_LIMIT", "ACCOUNT_SEND_GAP_SECONDS", "DRAFT_EXPIRE_HOURS",
@@ -665,6 +760,134 @@ async def test_bot() -> dict[str, Any]:
 async def test_ai() -> dict[str, Any]:
     ok, message = await state.ai.test_connection()
     return {"ok": ok, "message": message}
+
+
+# ------------------------------------------------------ cấu hình AI theo nhóm
+@app.get("/api/groups/{group_id}/ai")
+async def get_group_ai(group_id: int) -> dict[str, Any]:
+    group = await db.get_group(group_id)
+    if not group:
+        raise HTTPException(404, "Nhóm không tồn tại")
+    return {
+        "ai_system_prompt": group.get("ai_system_prompt") or "",
+        "ai_whitelist": group.get("ai_whitelist") or "",
+        "ai_blacklist": group.get("ai_blacklist") or "",
+    }
+
+
+@app.put("/api/groups/{group_id}/ai")
+async def set_group_ai(group_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    if not await db.get_group(group_id):
+        raise HTTPException(404, "Nhóm không tồn tại")
+    fields = {
+        "ai_system_prompt": (payload.get("ai_system_prompt") or "").strip() or None,
+        "ai_whitelist": (payload.get("ai_whitelist") or "").strip() or None,
+        "ai_blacklist": (payload.get("ai_blacklist") or "").strip() or None,
+    }
+    await db.update_fields("groups", group_id, fields)
+    await hub.broadcast("group", {"id": group_id})
+    return {"ok": True}
+
+
+# --------------------------------------------------------- mẫu trả lời nhanh
+@app.get("/api/canned")
+async def list_canned() -> list[dict[str, Any]]:
+    return await db.fetchall("SELECT * FROM canned_replies ORDER BY title COLLATE NOCASE")
+
+
+@app.post("/api/canned")
+async def add_canned(payload: dict[str, Any]) -> dict[str, Any]:
+    title = (payload.get("title") or "").strip()
+    content = (payload.get("content") or "").strip()
+    if not title or not content:
+        raise ValueError("Cần nhập cả tiêu đề và nội dung mẫu")
+    cid = await db.insert(
+        "INSERT INTO canned_replies(title, content, created_at) VALUES (?,?,?)",
+        (title[:120], content[:2000], now_str()),
+    )
+    return {"id": cid}
+
+
+@app.put("/api/canned/{canned_id}")
+async def update_canned(canned_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    title = (payload.get("title") or "").strip()
+    content = (payload.get("content") or "").strip()
+    if not title or not content:
+        raise ValueError("Cần nhập cả tiêu đề và nội dung mẫu")
+    n = await db.update(
+        "UPDATE canned_replies SET title=?, content=? WHERE id=?",
+        (title[:120], content[:2000], canned_id),
+    )
+    if not n:
+        raise HTTPException(404, "Mẫu không tồn tại")
+    return {"ok": True}
+
+
+@app.delete("/api/canned/{canned_id}")
+async def delete_canned(canned_id: int) -> dict[str, Any]:
+    await db.update("DELETE FROM canned_replies WHERE id=?", (canned_id,))
+    return {"ok": True}
+
+
+# ----------------------------------------------------- thống kê & xuất CSV
+@app.get("/api/stats/timeseries")
+async def stats_timeseries(days: int = 14) -> dict[str, Any]:
+    days = max(1, min(60, days))
+    sent = await db.fetchall(
+        "SELECT substr(sent_at,1,10) AS d, COUNT(*) AS c FROM draft_replies "
+        "WHERE status='SENT' AND sent_at IS NOT NULL GROUP BY d ORDER BY d DESC LIMIT ?", (days,))
+    analyzed = await db.fetchall(
+        "SELECT substr(created_at,1,10) AS d, COUNT(*) AS c FROM activity_logs "
+        "WHERE event='ANALYZE' GROUP BY d ORDER BY d DESC LIMIT ?", (days,))
+    sent_map = {r["d"]: r["c"] for r in sent}
+    analyzed_map = {r["d"]: r["c"] for r in analyzed}
+    labels = sorted(set(sent_map) | set(analyzed_map))[-days:]
+    top_groups = await db.fetchall(
+        "SELECT COALESCE(g.title, g.chat_ref) AS label, COUNT(*) AS c FROM draft_replies d "
+        "JOIN groups g ON g.id=d.group_id WHERE d.status='SENT' AND substr(d.sent_at,1,10)=? "
+        "GROUP BY d.group_id ORDER BY c DESC LIMIT 10", (today_str(),))
+    top_accounts = await db.fetchall(
+        "SELECT COALESCE(a.first_name || COALESCE(' ' || a.last_name,''), a.phone, a.session_name) AS label, "
+        "COUNT(*) AS c FROM draft_replies d JOIN accounts a ON a.id=d.account_id "
+        "WHERE d.status='SENT' AND substr(d.sent_at,1,10)=? GROUP BY d.account_id ORDER BY c DESC LIMIT 10",
+        (today_str(),))
+    return {
+        "labels": labels,
+        "sent": [sent_map.get(d, 0) for d in labels],
+        "analyzed": [analyzed_map.get(d, 0) for d in labels],
+        "top_groups": top_groups,
+        "top_accounts": top_accounts,
+    }
+
+
+@app.get("/api/logs/export")
+async def export_logs(level: str = "", event: str = "", limit: int = 5000) -> Response:
+    limit = max(1, min(50000, limit))
+    where, params = [], []
+    if level:
+        where.append("l.level=?")
+        params.append(level.upper())
+    if event:
+        where.append("l.event=?")
+        params.append(event)
+    sql = LOG_SELECT + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY l.id DESC LIMIT ?"
+    params.append(limit)
+    rows = await db.fetchall(sql, params)
+    buf = io.StringIO()
+    buf.write("﻿")  # BOM để Excel đọc đúng tiếng Việt
+    cols = ["created_at", "level", "event", "account_label", "group_title",
+            "topic", "original_message", "reply_text", "status", "detail"]
+    writer = csv.writer(buf)
+    writer.writerow(["Thời gian", "Mức", "Sự kiện", "Tài khoản", "Nhóm",
+                     "Chủ đề", "Tin gốc", "Phản hồi", "Trạng thái", "Chi tiết"])
+    for r in rows:
+        writer.writerow([r.get(c, "") if r.get(c) is not None else "" for c in cols])
+    filename = f"activity_logs_{today_str()}.csv"
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 if __name__ == "__main__":

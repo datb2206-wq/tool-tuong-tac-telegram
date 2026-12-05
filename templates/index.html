@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{ app_title }}</title>
 <script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
   .tab-btn.active { background:#1e293b; color:#fff; }
   .badge { display:inline-block; padding:1px 8px; border-radius:9999px; font-size:11px; font-weight:600; white-space:nowrap; }
@@ -32,6 +33,7 @@
   <div class="ml-auto flex items-center gap-4">
     <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="tglWorker" class="w-4 h-4"> <span>Worker phân tích</span></label>
     <label class="flex items-center gap-2 cursor-pointer" title="Chỉ áp dụng cho nhóm đã bật 'Tự động (nội bộ)'"><input type="checkbox" id="tglAuto" class="w-4 h-4"> <span>Tự động gửi (nhóm nội bộ)</span></label>
+    <button id="logoutBtn" class="btn btn-s hidden" onclick="logout()">🚪 Đăng xuất</button>
   </div>
 </header>
 
@@ -50,6 +52,16 @@
 <!-- ================= DASHBOARD ================= -->
 <section id="tab-dashboard" class="tab">
   <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-4" id="statCards"></div>
+  <div class="grid gap-3 lg:grid-cols-3 mb-4">
+    <div class="bg-white rounded-lg shadow p-3 lg:col-span-2">
+      <div class="text-xs text-slate-500 mb-1 font-medium">Tin đã gửi &amp; lượt phân tích (14 ngày)</div>
+      <div class="h-56"><canvas id="chartDaily"></canvas></div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-3">
+      <div class="text-xs text-slate-500 mb-1 font-medium">Top nhóm gửi nhiều nhất (hôm nay)</div>
+      <div class="h-56"><canvas id="chartGroups"></canvas></div>
+    </div>
+  </div>
   <div class="bg-white rounded-lg shadow">
     <div class="px-4 py-2 border-b flex items-center"><b>Hoạt động realtime</b><span class="ml-2 text-xs text-slate-500">(50 sự kiện gần nhất)</span></div>
     <div class="overflow-auto max-h-[65vh]">
@@ -70,7 +82,8 @@
       <option value="FAILED">Lỗi</option><option value="EXPIRED">Hết hạn</option><option value="ALL">Tất cả</option>
     </select>
     <button class="btn btn-s" onclick="loadDrafts()">↻ Tải lại</button>
-    <span class="text-xs text-slate-500 ml-2">Có thể sửa nội dung trước khi bấm Duyệt gửi.</span>
+    <button class="btn btn-s" onclick="openCanned()">💬 Mẫu trả lời</button>
+    <span class="text-xs text-slate-500 ml-2">Có thể sửa nội dung hoặc chèn mẫu trước khi bấm Duyệt gửi.</span>
   </div>
   <div id="draftList" class="grid gap-3 lg:grid-cols-2"></div>
 </section>
@@ -186,7 +199,8 @@
       <option>CIRCUIT_BREAKER</option><option>TELEGRAM_ERROR</option><option>CHECK_ACCOUNTS</option><option>SPAMBOT_CHECK</option>
       <option>PROFILE_SYNC</option><option>ADD_GROUP</option><option>INSPECT_GROUP</option><option>SETTINGS</option><option>SYSTEM</option></select>
     <button class="btn btn-s" onclick="loadLogs(true)">Lọc</button>
-    <button class="btn btn-r ml-auto" onclick="clearLogs()">Xoá nhật ký</button>
+    <button class="btn btn-s ml-auto" onclick="exportLogs()">⬇ Xuất CSV</button>
+    <button class="btn btn-r" onclick="clearLogs()">Xoá nhật ký</button>
   </div>
   <div class="bg-white rounded-lg shadow overflow-auto max-h-[72vh]">
     <table class="tbl w-full text-xs"><thead><tr class="text-left">
@@ -234,6 +248,16 @@
       <label class="block">Chủ đề / từ khoá cần hỗ trợ — Whitelist (mỗi dòng hoặc phân tách bằng dấu phẩy)<textarea data-key="TOPIC_WHITELIST" class="inp w-full h-28" placeholder="VD: lỗi đăng nhập, thanh toán, cấu hình tài khoản quảng cáo, chính sách hoàn tiền"></textarea></label>
       <label class="block">Chủ đề bỏ qua — Blacklist<textarea data-key="TOPIC_BLACKLIST" class="inp w-full h-24" placeholder="VD: chính trị, tranh cãi, đối thủ, crypto"></textarea></label>
       <div class="text-xs text-slate-500">Quy tắc cứng luôn áp dụng: không chèn link/quảng cáo, không trả lời tin của chính mình, ngôn ngữ tự khớp theo nhóm, JSON đúng schema.</div>
+      <b class="text-base block pt-2">🔒 Bảo mật Dashboard</b>
+      <div id="secStatus" class="text-xs"></div>
+      <div class="grid grid-cols-1 gap-2">
+        <input id="secCurrent" type="password" class="inp w-full" placeholder="Mật khẩu hiện tại (bỏ trống nếu chưa đặt)">
+        <input id="secNew" type="password" class="inp w-full" placeholder="Mật khẩu mới (bỏ trống để TẮT đăng nhập)">
+      </div>
+      <div class="flex gap-2">
+        <button class="btn btn-p" onclick="setPassword()">Lưu mật khẩu</button>
+        <span class="text-xs text-slate-500 self-center">Đặt mật khẩu để không ai mở được Dashboard nếu thiếu nó.</span>
+      </div>
     </div>
   </div>
   <button class="btn btn-p mt-3" onclick="saveSettings()">💾 Lưu cài đặt</button>
@@ -250,7 +274,8 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const esc = (v) => (v === null || v === undefined) ? '' : String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let ACCOUNTS = [], PROXIES = [], GROUPS = [], LOG_OLDEST = 0, CURRENT_TAB = 'dashboard';
+let ACCOUNTS = [], PROXIES = [], GROUPS = [], CANNED = [], LOG_OLDEST = 0, CURRENT_TAB = 'dashboard';
+let chartDaily = null, chartGroups = null;
 
 function toast(msg, type='info') {
   const colors = {info:'bg-slate-800', ok:'bg-green-600', err:'bg-red-600', warn:'bg-amber-500'};
@@ -301,7 +326,7 @@ function showTab(name) {
   CURRENT_TAB = name;
   $$('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
-  ({dashboard: loadStats, drafts: loadDrafts, accounts: loadAccounts, proxies: loadProxies, groups: loadGroups, logs: () => loadLogs(true), settings: loadSettings}[name] || (()=>{}))();
+  ({dashboard: () => { loadStats(); loadCharts(); }, drafts: () => { loadCanned(); loadDrafts(); }, accounts: loadAccounts, proxies: loadProxies, groups: loadGroups, logs: () => loadLogs(true), settings: loadSettings}[name] || (()=>{}))();
 }
 
 /* ---------------- websocket ---------------- */
@@ -410,6 +435,7 @@ async function loadDrafts() {
       <div class="mt-1 text-xs"><b>Chủ đề:</b> ${esc(d.topic_summary)}</div>
       ${d.target_message_text ? `<div class="mt-2 bg-slate-50 border rounded p-2 text-xs"><div class="text-slate-500 mb-1">Tin gốc #${esc(d.target_message_id)} – ${esc(d.target_sender)}</div>${esc(d.target_message_text)}</div>` : ''}
       <textarea id="draftText${d.id}" class="inp w-full mt-2 h-24" ${editable ? '' : 'readonly'}>${esc(d.reply_text)}</textarea>
+      ${editable && CANNED.length ? `<select class="inp text-xs mt-1" onchange="insertCanned(${d.id}, this)"><option value="">💬 Chèn mẫu trả lời...</option>${CANNED.map(c => `<option value="${c.id}">${esc(c.title)}</option>`).join('')}</select>` : ''}
       ${d.error ? `<div class="text-xs text-red-600 mt-1">⚠ ${esc(d.error)}</div>` : ''}
       ${d.decided_by ? `<div class="text-[11px] text-slate-500">Xử lý bởi: ${esc(d.decided_by)} ${esc(d.decided_at || '')}${d.sent_at ? ' · Gửi lúc ' + esc(d.sent_at) : ''}</div>` : ''}
       <div class="flex gap-2 mt-2">
@@ -614,6 +640,7 @@ function renderGroups() {
       <td class="whitespace-nowrap">
         <button class="btn btn-p btn-xs" onclick="runGroup(${g.id})" title="Đọc ngữ cảnh & phân tích ngay">▶ Phân tích</button>
         <button class="btn btn-s btn-xs" onclick="inspectGroup(${g.id}, this)">🛡 Quyền</button>
+        <button class="btn btn-s btn-xs" onclick="openGroupAI(${g.id})" title="System Prompt / Whitelist riêng cho nhóm này">🧠 AI</button>
         ${isPaused(g.paused_until) || !g.can_send_messages ? `<button class="btn btn-g btn-xs" onclick="resumeGroup(${g.id})">Mở lại</button>` : ''}
         <button class="btn btn-r btn-xs" onclick="deleteGroup(${g.id})">Xoá</button></td></tr>`;
   }).join('') || '<tr><td colspan="12" class="text-center text-slate-500 p-4">Chưa có nhóm</td></tr>';
@@ -651,6 +678,16 @@ async function loadSettings() {
   const s = await act(() => api('GET', '/api/settings'));
   if (!s) return;
   $$('[data-key]').forEach(el => { const v = s[el.dataset.key] ?? ''; if (el.dataset.bool) el.checked = ['1','true','on'].includes(String(v).toLowerCase()); else el.value = v; });
+  const prot = s.DASHBOARD_PROTECTED === '1';
+  $('#secStatus').innerHTML = prot
+    ? '<span class="text-green-700">🔒 Đang BẬT đăng nhập (đã đặt mật khẩu).</span>'
+    : '<span class="text-amber-600">🔓 Chưa đặt mật khẩu — ai mở được localhost cũng điều khiển được. Nên đặt mật khẩu.</span>';
+}
+async function setPassword() {
+  const r = await act(() => api('POST', '/api/auth/set-password', {
+    current_password: $('#secCurrent').value, new_password: $('#secNew').value,
+  }));
+  if (r) { toast(r.detail, 'ok'); $('#secCurrent').value = ''; $('#secNew').value = ''; loadSettings(); checkAuth(); }
 }
 async function saveSettings() {
   const body = {};
@@ -660,12 +697,116 @@ async function saveSettings() {
 async function testAI() { const r = await act(() => api('POST', '/api/settings/test-ai')); if (r) toast(r.message, r.ok ? 'ok' : 'err'); }
 async function testBot() { const r = await act(() => api('POST', '/api/settings/test-bot')); if (r) toast(r.message, r.ok ? 'ok' : 'err'); }
 
+/* ---------------- auth ---------------- */
+async function checkAuth() {
+  try {
+    const s = await api('GET', '/api/auth/status');
+    $('#logoutBtn').classList.toggle('hidden', !s.auth_required);
+  } catch (e) { /* ignore */ }
+}
+async function logout() {
+  await act(() => api('POST', '/api/auth/logout'));
+  location.href = '/login';
+}
+
+/* ---------------- charts ---------------- */
+const CH_LINE = '#4f46e5', CH_LINE2 = '#0ea5e9', CH_BAR = '#6366f1';
+async function loadCharts() {
+  const d = await act(() => api('GET', '/api/stats/timeseries'));
+  if (!d || typeof Chart === 'undefined') return;
+  const dayLabels = d.labels.map(x => x.slice(5));
+  if (chartDaily) chartDaily.destroy();
+  chartDaily = new Chart($('#chartDaily'), {
+    type: 'line',
+    data: { labels: dayLabels, datasets: [
+      { label: 'Đã gửi', data: d.sent, borderColor: CH_LINE, backgroundColor: CH_LINE + '22', tension: .3, fill: true },
+      { label: 'Phân tích', data: d.analyzed, borderColor: CH_LINE2, backgroundColor: CH_LINE2 + '18', tension: .3, fill: true },
+    ]},
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { boxWidth: 12, font: { size: 11 } } } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
+  });
+  if (chartGroups) chartGroups.destroy();
+  chartGroups = new Chart($('#chartGroups'), {
+    type: 'bar',
+    data: { labels: d.top_groups.map(g => g.label), datasets: [{ label: 'Tin gửi hôm nay', data: d.top_groups.map(g => g.c), backgroundColor: CH_BAR }] },
+    options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { precision: 0 } } } },
+  });
+}
+
+/* ---------------- logs export ---------------- */
+function exportLogs() {
+  const q = new URLSearchParams({ level: $('#logLevel').value, event: $('#logEvent').value });
+  window.open('/api/logs/export?' + q, '_blank');
+}
+
+/* ---------------- canned replies ---------------- */
+async function loadCanned() {
+  const r = await act(() => api('GET', '/api/canned'));
+  if (r) CANNED = r;
+  return CANNED;
+}
+function insertCanned(draftId, sel) {
+  const c = CANNED.find(x => x.id === parseInt(sel.value));
+  sel.value = '';
+  if (!c) return;
+  const ta = $('#draftText' + draftId);
+  ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + c.content;
+  ta.focus();
+}
+async function openCanned() {
+  await loadCanned();
+  renderCannedModal();
+}
+function renderCannedModal() {
+  const list = CANNED.map(c => `
+    <div class="border rounded p-2 mb-2">
+      <input class="inp w-full text-sm font-medium mb-1" id="cTitle${c.id}" value="${esc(c.title)}">
+      <textarea class="inp w-full text-sm h-16" id="cBody${c.id}">${esc(c.content)}</textarea>
+      <div class="flex gap-2 mt-1"><button class="btn btn-s btn-xs" onclick="saveCanned(${c.id})">Lưu</button><button class="btn btn-r btn-xs" onclick="deleteCanned(${c.id})">Xoá</button></div>
+    </div>`).join('') || '<div class="text-slate-500 text-sm">Chưa có mẫu nào.</div>';
+  openModal(`<div class="flex items-center"><b class="text-base">💬 Mẫu trả lời nhanh</b><button class="btn btn-s ml-auto" onclick="closeModal()">Đóng</button></div>
+    <div class="text-xs text-slate-500 mt-1 mb-2">Dùng để chèn nhanh câu trả lời mẫu vào bản nháp khi duyệt tin.</div>
+    <div class="max-h-72 overflow-auto">${list}</div>
+    <div class="border-t mt-2 pt-2">
+      <input id="newCannedTitle" class="inp w-full text-sm mb-1" placeholder="Tiêu đề mẫu mới">
+      <textarea id="newCannedBody" class="inp w-full text-sm h-16" placeholder="Nội dung..."></textarea>
+      <button class="btn btn-p btn-xs mt-1" onclick="addCanned()">＋ Thêm mẫu</button>
+    </div>`);
+}
+async function addCanned() {
+  const title = $('#newCannedTitle').value, content = $('#newCannedBody').value;
+  if (await act(() => api('POST', '/api/canned', { title, content }), 'Đã thêm mẫu')) { await loadCanned(); renderCannedModal(); }
+}
+async function saveCanned(id) {
+  if (await act(() => api('PUT', `/api/canned/${id}`, { title: $('#cTitle' + id).value, content: $('#cBody' + id).value }), 'Đã lưu')) await loadCanned();
+}
+async function deleteCanned(id) {
+  if (confirm('Xoá mẫu này?') && await act(() => api('DELETE', `/api/canned/${id}`), 'Đã xoá')) { await loadCanned(); renderCannedModal(); }
+}
+
+/* ---------------- per-group AI config ---------------- */
+async function openGroupAI(id) {
+  const g = GROUPS.find(x => x.id === id);
+  const cfg = await act(() => api('GET', `/api/groups/${id}/ai`));
+  if (!cfg) return;
+  openModal(`<b class="text-base">🧠 Cấu hình AI riêng — ${esc(g ? (g.title || g.chat_ref) : '#' + id)}</b>
+    <div class="text-xs text-slate-500 mt-1 mb-2">Bỏ trống = dùng cấu hình chung ở tab Cài đặt. Điền vào để ghi đè riêng cho nhóm này.</div>
+    <label class="block text-sm">System Prompt riêng<textarea id="gaiPrompt" class="inp w-full h-28">${esc(cfg.ai_system_prompt)}</textarea></label>
+    <label class="block text-sm mt-2">Whitelist riêng<textarea id="gaiWhite" class="inp w-full h-16">${esc(cfg.ai_whitelist)}</textarea></label>
+    <label class="block text-sm mt-2">Blacklist riêng<textarea id="gaiBlack" class="inp w-full h-16">${esc(cfg.ai_blacklist)}</textarea></label>
+    <div class="flex justify-end gap-2 mt-3"><button class="btn btn-s" onclick="closeModal()">Huỷ</button><button class="btn btn-p" onclick="saveGroupAI(${id})">Lưu</button></div>`);
+}
+async function saveGroupAI(id) {
+  const body = { ai_system_prompt: $('#gaiPrompt').value, ai_whitelist: $('#gaiWhite').value, ai_blacklist: $('#gaiBlack').value };
+  if (await act(() => api('PUT', `/api/groups/${id}/ai`, body), 'Đã lưu cấu hình AI của nhóm')) closeModal();
+}
+
 /* ---------------- boot ---------------- */
 connectWS();
-loadStats(); loadLiveLogs();
+checkAuth();
+loadStats(); loadLiveLogs(); loadCharts();
 act(() => api('GET', '/api/proxies')).then(p => { if (p) { PROXIES = p; fillProxySelects(); } });
 act(() => api('GET', '/api/accounts')).then(a => { if (a) { ACCOUNTS = a; fillAccountSelects(); } });
-setInterval(() => { if (CURRENT_TAB === 'dashboard') loadStats(); }, 30000);
+setInterval(() => { if (CURRENT_TAB === 'dashboard') { loadStats(); loadCharts(); } }, 30000);
 </script>
 {% endraw %}
 </body>
