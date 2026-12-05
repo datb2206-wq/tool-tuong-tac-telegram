@@ -127,7 +127,8 @@ class Worker:
                             self._launch(row["id"], force=False)
             except Exception:  # noqa: BLE001
                 logger.exception("Lỗi vòng quét nhóm")
-            await self._wait(self._wake_scan, 20)
+            # Nhịp tick có jitter để không dồn các lượt kiểm tra vào cùng thời điểm.
+            await self._wait(self._wake_scan, random.randint(15, 30))
 
     def _launch(self, group_id: int, force: bool) -> None:
         self._inflight.add(group_id)
@@ -159,9 +160,16 @@ class Worker:
             self._inflight.discard(group_id)
 
     async def _schedule_next(self, group_id: int) -> None:
+        """Hẹn lượt quét kế tiếp cho nhóm, có jitter để tránh dồn request lên Telegram.
+
+        Lấy chu kỳ cơ sở ngẫu nhiên trong [CHECK_INTERVAL_MIN, CHECK_INTERVAL_MAX] phút,
+        rồi nhân thêm hệ số lệch ngẫu nhiên 80%–125% (random.randint) để trải đều các lượt.
+        """
         lo = max(1, await self.db.get_int("CHECK_INTERVAL_MIN", 30))
         hi = max(lo, await self.db.get_int("CHECK_INTERVAL_MAX", 60))
-        delay = random.uniform(lo * 60, hi * 60) + random.uniform(0, 90)
+        base_minutes = random.randint(lo, hi)
+        jitter = random.randint(80, 125) / 100.0  # dao động 80%–125% chu kỳ cài đặt
+        delay = max(60.0, base_minutes * 60 * jitter)
         await self.db.update_fields("groups", group_id, {"next_check_at": shift_str(delay)})
         await hub.broadcast("group", {"id": group_id})
 
@@ -209,7 +217,9 @@ class Worker:
 
         try:
             client = await self.accounts.get_client(account_id)
-            entity = await self.groups.resolve_entity(client, group)
+            # Tự động tham gia nhóm được phân công nếu tài khoản chưa là thành viên,
+            # trước khi bắt đầu thu thập ngữ cảnh tin nhắn.
+            entity = await self.groups.ensure_joined(client, group)
             raw_messages = await client.get_messages(entity, limit=n_messages)
             pinned_text: str | None = None
             try:

@@ -155,6 +155,144 @@ class GroupManager:
         except ValueError as exc:
             raise GroupError("Tài khoản phụ trách không thấy nhóm này (chưa tham gia?)") from exc
 
+    # ------------------------------------------------------------- auto-join
+    @staticmethod
+    def _is_member(entity: Any) -> bool:
+        """Trả về True nếu tài khoản hiện là thành viên của entity nhóm/kênh."""
+        if entity is None:
+            return False
+        if isinstance(entity, (types.ChatForbidden, types.ChannelForbidden)):
+            return False
+        if isinstance(entity, types.Channel) and entity.left:
+            return False
+        if isinstance(entity, types.Chat) and (entity.left or entity.deactivated):
+            return False
+        return True
+
+    async def ensure_joined(self, client: TelegramClient, group: dict[str, Any]) -> Any:
+        """Đảm bảo tài khoản đã THAM GIA nhóm trước khi thu thập ngữ cảnh.
+
+        - Nếu đã là thành viên: trả về entity ngay.
+        - Nếu chưa: tự tham gia bằng JoinChannelRequest (username/link công khai)
+          hoặc ImportChatInviteRequest (link mời riêng tư dạng t.me/+...).
+        - Xử lý an toàn: UserAlreadyParticipantError, InviteHashExpiredError/Invalid,
+          InviteRequestSentError (nhóm cần admin duyệt) và cập nhật trạng thái vào SQLite.
+
+        Ném GroupError cho các trường hợp đã xử lý (không retry); các lỗi RPC khác
+        (FloodWait, quyền...) để Circuit Breaker ở worker bắt.
+        """
+        group_id = int(group["id"])
+
+        # 1) Đã là thành viên chưa?
+        try:
+            entity = await client.get_entity(int(group["tg_chat_id"]))
+            if self._is_member(entity):
+                return entity
+        except ValueError:
+            entity = None
+
+        # 2) Xác định cách tham gia từ chat_ref / username đã lưu.
+        kind = value = None
+        try:
+            kind, value = parse_chat_ref(group.get("chat_ref") or "")
+        except GroupError:
+            kind = None
+        if kind in (None, "id") and group.get("username"):
+            kind, value = "username", group["username"]
+
+        if kind == "invite":
+            return await self._join_via_invite(client, group_id, str(value))
+        if kind == "username":
+            return await self._join_via_username(client, group_id, str(value))
+
+        # Không đủ dữ liệu để tự join (chỉ có ID số, không có username/link mời).
+        await self.db.update_fields(
+            "groups", group_id,
+            {"can_send_messages": 0, "permission_note": "Chưa tham gia & thiếu link/username để tự join"},
+        )
+        raise GroupError("Tài khoản chưa tham gia nhóm và không có link/username để tự tham gia")
+
+    async def _after_join(self, group_id: int, entity: Any, how: str) -> Any:
+        """Cập nhật DB sau khi tham gia thành công và trả về entity."""
+        fields: dict[str, Any] = {"last_inspected_at": now_str()}
+        title = getattr(entity, "title", None)
+        if title:
+            fields["title"] = title
+        if getattr(entity, "username", None):
+            fields["username"] = entity.username
+        # Gỡ tạm dừng nếu trước đó bị treo vì lý do tham gia.
+        grp = await self.db.get_group(group_id)
+        if grp and grp.get("pause_reason") and "tham gia" in str(grp["pause_reason"]).lower():
+            fields.update(paused_until=None, pause_reason=None)
+        await self.db.update_fields("groups", group_id, fields)
+        await log_activity(self.db, "AUTO_JOIN", group_id=group_id, status="JOINED",
+                           detail=f"Đã tự tham gia nhóm ({how})")
+        await hub.broadcast("group", {"id": group_id})
+        return entity
+
+    async def _join_via_username(self, client: TelegramClient, group_id: int, value: str) -> Any:
+        try:
+            entity = await client.get_entity(value)
+        except (ValueError, errors.UsernameNotOccupiedError, errors.UsernameInvalidError) as exc:
+            await self.db.update_fields(
+                "groups", group_id,
+                {"can_send_messages": 0, "permission_note": f"Không tìm thấy nhóm: {value}"},
+            )
+            raise GroupError(f"Không tìm thấy nhóm để tham gia: {value}") from exc
+        if isinstance(entity, types.User):
+            raise GroupError("Tham chiếu là người dùng, không phải nhóm")
+        if not self._is_member(entity):
+            try:
+                await client(functions.channels.JoinChannelRequest(entity))
+            except errors.UserAlreadyParticipantError:
+                pass
+            except errors.ChannelsTooMuchError as exc:
+                await self.breaker.pause_group(group_id, shift_str(6 * 3600),
+                                               "Tài khoản tham gia quá nhiều nhóm, chờ dọn bớt")
+                raise GroupError("Tài khoản đã tham gia quá nhiều kênh/nhóm") from exc
+            entity = await client.get_entity(entity.id)
+        return await self._after_join(group_id, entity, f"username @{str(value).lstrip('@')}")
+
+    async def _join_via_invite(self, client: TelegramClient, group_id: int, invite_hash: str) -> Any:
+        # Kiểm tra link mời trước để biết đã tham gia hay chưa.
+        try:
+            invite = await client(functions.messages.CheckChatInviteRequest(hash=invite_hash))
+        except (errors.InviteHashExpiredError, errors.InviteHashInvalidError) as exc:
+            await self.db.update_fields(
+                "groups", group_id,
+                {"can_send_messages": 0, "permission_note": "Link mời đã hết hạn hoặc không hợp lệ"},
+            )
+            raise GroupError("Link mời đã hết hạn hoặc không hợp lệ") from exc
+
+        if isinstance(invite, types.ChatInviteAlready):
+            return await self._after_join(group_id, invite.chat, "link mời (đã là thành viên)")
+
+        try:
+            updates = await client(functions.messages.ImportChatInviteRequest(hash=invite_hash))
+            chat = updates.chats[0] if getattr(updates, "chats", None) else None
+            if chat is None:
+                raise GroupError("Tham gia nhóm nhưng không lấy được thông tin nhóm")
+            return await self._after_join(group_id, chat, "link mời riêng tư")
+        except errors.UserAlreadyParticipantError:
+            invite = await client(functions.messages.CheckChatInviteRequest(hash=invite_hash))
+            if isinstance(invite, (types.ChatInviteAlready, types.ChatInvitePeek)):
+                return await self._after_join(group_id, invite.chat, "link mời (đã là thành viên)")
+            raise GroupError("Đã là thành viên nhưng không lấy được thông tin nhóm")
+        except errors.InviteRequestSentError as exc:
+            await self.breaker.pause_group(
+                group_id, shift_str(24 * 3600),
+                "Đã gửi yêu cầu tham gia, chờ admin duyệt",
+            )
+            await log_activity(self.db, "AUTO_JOIN", level="WARNING", group_id=group_id,
+                               status="REQUEST_SENT", detail="Nhóm cần admin duyệt; đã gửi yêu cầu tham gia")
+            raise GroupError("Nhóm yêu cầu admin duyệt; đã gửi yêu cầu tham gia, sẽ thử lại sau") from exc
+        except (errors.InviteHashExpiredError, errors.InviteHashInvalidError) as exc:
+            await self.db.update_fields(
+                "groups", group_id,
+                {"can_send_messages": 0, "permission_note": "Link mời đã hết hạn hoặc không hợp lệ"},
+            )
+            raise GroupError("Link mời đã hết hạn hoặc không hợp lệ") from exc
+
     # -------------------------------------------------------- permissions
     async def read_permissions(self, client: TelegramClient, entity: Any) -> dict[str, Any]:
         info: dict[str, Any] = {
