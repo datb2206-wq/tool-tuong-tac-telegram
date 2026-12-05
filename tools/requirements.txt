@@ -1,0 +1,19 @@
+# Phụ thuộc riêng cho công cụ tools/tdata_to_session.py (sao lưu tdata -> .session).
+# KHÔNG trùng với requirements.txt của ứng dụng chính.
+#
+# Cài:  .venv\Scripts\pip install -r tools/requirements.txt
+#
+# Lưu ý về Python 3.13/3.14:
+#   - KHÔNG cài gói "tgcrypto" (cần biên dịch C / Visual C++ Build Tools).
+#     Script đã kèm sẵn tools/tgcrypto.py thay thế, dùng AES-IGE thuần Python của Telethon.
+#   - opentele chưa tương thích Python 3.13+; script tự vá lúc chạy (_patch_opentele_for_py313).
+#   - Vì vậy cài opentele KHÔNG kèm phụ thuộc, rồi cài tay PyQt5:
+#
+#       .venv\Scripts\pip install --no-deps opentele
+#       .venv\Scripts\pip install PyQt5
+#
+# (telethon đã có sẵn trong requirements.txt của ứng dụng chính.)
+
+opentele>=1.15.1        # cài kèm cờ --no-deps, xem ghi chú ở trên
+PyQt5>=5.15             # opentele cần để đọc định dạng nhị phân tdata (QDataStream)
+telethon>=1.36,<2.0     # cung cấp AES-IGE cho module tgcrypto thay thế
