@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,7 +30,10 @@ from core.events import LOG_SELECT, hub, log_activity
 from core.group_manager import GroupError, GroupManager
 from core.safety import AdminNotifier, CircuitBreaker
 from core.worker import DRAFT_SELECT, Worker
-from database import BASE_DIR, DEFAULT_SETTINGS, UPLOADS_DIR, db, now_str, today_str
+from database import (
+    BASE_DIR, DATA_DIR, DB_PATH, DEFAULT_SETTINGS, SESSIONS_DIR, UPLOADS_DIR,
+    db, now_str, today_str,
+)
 
 # Khoá cài đặt nhạy cảm không cho ghi qua API cài đặt chung.
 SENSITIVE_SETTINGS = {"DASHBOARD_PASSWORD_HASH", "AUTH_SECRET"}
@@ -675,6 +679,18 @@ async def reject_draft(draft_id: int) -> dict[str, Any]:
     return await state.worker.reject(draft_id, actor="web")
 
 
+@app.post("/api/drafts/approve-all")
+async def approve_all_drafts() -> dict[str, Any]:
+    n = await state.worker.approve_all(actor="web")
+    return {"ok": True, "count": n}
+
+
+@app.post("/api/drafts/reject-all")
+async def reject_all_drafts() -> dict[str, Any]:
+    n = await state.worker.reject_all(actor="web")
+    return {"ok": True, "count": n}
+
+
 @app.post("/api/drafts/{draft_id}/retry")
 async def retry_draft(draft_id: int) -> dict[str, Any]:
     draft = await db.fetchone("SELECT * FROM draft_replies WHERE id=?", (draft_id,))
@@ -731,7 +747,8 @@ async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
     int_keys = {
         "CHECK_INTERVAL_MIN", "CHECK_INTERVAL_MAX", "CONTEXT_MESSAGES", "MIN_NEW_MESSAGES",
         "ACCOUNT_DAILY_LIMIT", "GROUP_DAILY_LIMIT", "ACCOUNT_SEND_GAP_SECONDS", "DRAFT_EXPIRE_HOURS",
-        "MAX_PARALLEL_GROUPS", "FLOOD_BUFFER_SECONDS",
+        "MAX_PARALLEL_GROUPS", "FLOOD_BUFFER_SECONDS", "HEALTH_CHECK_MINUTES",
+        "WORKING_START", "WORKING_END",
     }
     for key in int_keys & values.keys():
         try:
@@ -741,6 +758,9 @@ async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{key} phải là số nguyên không âm") from exc
     if "CONTEXT_MESSAGES" in values and not 10 <= int(float(values["CONTEXT_MESSAGES"])) <= 100:
         raise ValueError("CONTEXT_MESSAGES nên trong khoảng 10–100 (khuyến nghị 20–50)")
+    for hk in ("WORKING_START", "WORKING_END"):
+        if hk in values and not 0 <= int(float(values[hk])) <= 23:
+            raise ValueError(f"{hk} phải trong khoảng 0–23 (giờ)")
     if "CHECK_INTERVAL_MIN" in values and "CHECK_INTERVAL_MAX" in values:
         if int(float(values["CHECK_INTERVAL_MIN"])) > int(float(values["CHECK_INTERVAL_MAX"])):
             raise ValueError("CHECK_INTERVAL_MIN phải ≤ CHECK_INTERVAL_MAX")
@@ -888,6 +908,87 @@ async def export_logs(level: str = "", event: str = "", limit: int = 5000) -> Re
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ------------------------------------------------------- sao lưu & phục hồi
+@app.get("/api/backup")
+async def backup() -> Response:
+    """Tải về 1 file zip gồm database và toàn bộ file .session."""
+    await db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        if DB_PATH.exists():
+            zf.write(DB_PATH, "crm.db")
+        for sess in sorted(SESSIONS_DIR.glob("*.session")):
+            zf.write(sess, f"sessions/{sess.name}")
+    buf.seek(0)
+    filename = f"crm_backup_{now_str().replace(':', '-').replace(' ', '_')}.zip"
+    await log_activity(db, "BACKUP", status="DONE", detail=f"Tạo bản sao lưu {filename}")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/restore")
+async def restore(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Phục hồi từ file zip sao lưu (ghi đè database + session hiện tại)."""
+    raw = await file.read()
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(400, "File không phải zip hợp lệ") from exc
+    names = zf.namelist()
+    if "crm.db" not in names:
+        raise HTTPException(400, "File zip không chứa crm.db (không phải bản sao lưu hợp lệ)")
+
+    # Gộp WAL vào DB chính rồi dừng mọi hoạt động trước khi thay thế dữ liệu.
+    await db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    await state.worker.stop()
+    await state.accounts.disconnect_all()
+    await db.close()
+
+    import gc
+    gc.collect()  # giúp Windows giải phóng handle file SQLite
+
+    async def _retry_io(fn) -> None:
+        last: Exception | None = None
+        for _ in range(20):
+            try:
+                fn()
+                return
+            except PermissionError as exc:  # Windows giữ handle thêm chút
+                last = exc
+                await asyncio.sleep(0.4)
+        if last:
+            raise last
+
+    try:
+        # Sao lưu nhanh DB hiện tại (best-effort, bỏ qua nếu vướng).
+        bak = DB_PATH.with_suffix(".db.bak")
+        if DB_PATH.exists():
+            try:
+                await _retry_io(lambda: DB_PATH.replace(bak))
+            except PermissionError:
+                logger.warning("Không tạo được .bak (file đang bận), vẫn tiếp tục phục hồi")
+        restored_sessions = 0
+        for name in names:
+            if name == "crm.db":
+                data = zf.read(name)
+                await _retry_io(lambda d=data: (DATA_DIR / "crm.db").write_bytes(d))
+            elif name.startswith("sessions/") and name.endswith(".session"):
+                safe = Path(name).name  # chống path traversal
+                data = zf.read(name)
+                await _retry_io(lambda d=data, s=safe: (SESSIONS_DIR / s).write_bytes(d))
+                restored_sessions += 1
+    finally:
+        await db.connect()
+        await state.worker.start()
+    await log_activity(db, "RESTORE", status="DONE",
+                       detail=f"Phục hồi DB + {restored_sessions} session từ bản sao lưu")
+    return {"ok": True, "sessions": restored_sessions,
+            "note": "Đã phục hồi. Nên bấm Check Live/Die để kết nối lại các tài khoản."}
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ Mọi mốc thời gian được lưu dạng chuỗi giờ địa phương 'YYYY
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
@@ -13,8 +14,9 @@ from typing import Any, Iterable
 import aiosqlite
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-SESSIONS_DIR = BASE_DIR / "sessions"
+# Cho phép đổi thư mục dữ liệu qua biến môi trường CRM_DATA_DIR (hữu ích khi test/di chuyển).
+DATA_DIR = Path(os.environ.get("CRM_DATA_DIR") or (BASE_DIR / "data")).resolve()
+SESSIONS_DIR = Path(os.environ.get("CRM_SESSIONS_DIR") or (BASE_DIR / "sessions")).resolve()
 UPLOADS_DIR = DATA_DIR / "uploads"
 DB_PATH = DATA_DIR / "crm.db"
 
@@ -80,6 +82,14 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "FLOOD_BUFFER_SECONDS": "30",
     "WORKER_ENABLED": "0",
     "AUTO_MODE_ENABLED": "0",
+    # Giờ hoạt động (chỉ gửi/phân tích trong khung giờ)
+    "WORKING_HOURS_ENABLED": "0",
+    "WORKING_START": "8",            # giờ bắt đầu (0-23)
+    "WORKING_END": "22",            # giờ kết thúc (0-23); nếu nhỏ hơn start = qua đêm
+    # Tự kiểm tra sức khỏe tài khoản định kỳ (phút); 0 = tắt
+    "HEALTH_CHECK_MINUTES": "0",
+    # Danh sách user bỏ qua (username hoặc id, mỗi dòng/ dấu phẩy)
+    "USER_BLACKLIST": "",
     # Bảo mật Dashboard
     "DASHBOARD_PASSWORD_HASH": "",   # trống = không bắt đăng nhập (chế độ mở, chỉ localhost)
     "AUTH_SECRET": "",               # tự sinh ngẫu nhiên lần đầu chạy

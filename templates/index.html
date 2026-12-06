@@ -83,6 +83,8 @@
     </select>
     <button class="btn btn-s" onclick="loadDrafts()">↻ Tải lại</button>
     <button class="btn btn-s" onclick="openCanned()">💬 Mẫu trả lời</button>
+    <button class="btn btn-g" onclick="approveAll()">✅ Duyệt tất cả</button>
+    <button class="btn btn-s" onclick="rejectAll()">❌ Bỏ qua tất cả</button>
     <span class="text-xs text-slate-500 ml-2">Có thể sửa nội dung hoặc chèn mẫu trước khi bấm Duyệt gửi.</span>
   </div>
   <div id="draftList" class="grid gap-3 lg:grid-cols-2"></div>
@@ -240,13 +242,22 @@
         <label>Typing tối đa (giây)<input data-key="TYPING_MAX_SECONDS" type="number" step="0.5" class="inp w-full"></label>
         <label>Số nhóm xử lý song song<input data-key="MAX_PARALLEL_GROUPS" type="number" class="inp w-full"></label>
         <label>Đệm thêm khi FloodWait (giây)<input data-key="FLOOD_BUFFER_SECONDS" type="number" class="inp w-full"></label>
+        <label>Tự kiểm tra sức khỏe TK (phút, 0=tắt)<input data-key="HEALTH_CHECK_MINUTES" type="number" class="inp w-full"></label>
       </div>
+      <b class="text-base block pt-2">🕐 Giờ hoạt động</b>
+      <label class="flex items-center gap-2"><input type="checkbox" data-key="WORKING_HOURS_ENABLED" data-bool="1"> Chỉ gửi/phân tích trong khung giờ</label>
+      <div class="grid grid-cols-2 gap-2">
+        <label>Giờ bắt đầu (0–23)<input data-key="WORKING_START" type="number" min="0" max="23" class="inp w-full"></label>
+        <label>Giờ kết thúc (0–23)<input data-key="WORKING_END" type="number" min="0" max="23" class="inp w-full"></label>
+      </div>
+      <div class="text-xs text-slate-500">Nếu giờ kết thúc nhỏ hơn giờ bắt đầu = khung qua đêm (VD 22→6).</div>
     </div>
     <div class="bg-white rounded-lg shadow p-4 space-y-3">
       <b class="text-base">🧠 AI Copilot</b>
       <label class="block">System Prompt (vai trò, giọng văn)<textarea data-key="SYSTEM_PROMPT" class="inp w-full h-48"></textarea></label>
       <label class="block">Chủ đề / từ khoá cần hỗ trợ — Whitelist (mỗi dòng hoặc phân tách bằng dấu phẩy)<textarea data-key="TOPIC_WHITELIST" class="inp w-full h-28" placeholder="VD: lỗi đăng nhập, thanh toán, cấu hình tài khoản quảng cáo, chính sách hoàn tiền"></textarea></label>
       <label class="block">Chủ đề bỏ qua — Blacklist<textarea data-key="TOPIC_BLACKLIST" class="inp w-full h-24" placeholder="VD: chính trị, tranh cãi, đối thủ, crypto"></textarea></label>
+      <label class="block">Chặn người dùng — bỏ qua tin của họ (username hoặc ID, mỗi dòng/dấu phẩy)<textarea data-key="USER_BLACKLIST" class="inp w-full h-20" placeholder="VD: spammer_user, 123456789"></textarea></label>
       <div class="text-xs text-slate-500">Quy tắc cứng luôn áp dụng: không chèn link/quảng cáo, không trả lời tin của chính mình, ngôn ngữ tự khớp theo nhóm, JSON đúng schema.</div>
       <b class="text-base block pt-2">🔒 Bảo mật Dashboard</b>
       <div id="secStatus" class="text-xs"></div>
@@ -258,6 +269,13 @@
         <button class="btn btn-p" onclick="setPassword()">Lưu mật khẩu</button>
         <span class="text-xs text-slate-500 self-center">Đặt mật khẩu để không ai mở được Dashboard nếu thiếu nó.</span>
       </div>
+      <b class="text-base block pt-2">💾 Sao lưu &amp; phục hồi</b>
+      <div class="text-xs text-slate-500">Tải về 1 file zip gồm database + toàn bộ file .session để cất giữ an toàn.</div>
+      <div class="flex gap-2 items-center flex-wrap">
+        <button class="btn btn-s" onclick="downloadBackup()">⬇ Tải bản sao lưu</button>
+        <label class="btn btn-s cursor-pointer">⬆ Phục hồi từ zip<input type="file" id="restoreFile" accept=".zip" class="hidden" onchange="restoreBackup(this)"></label>
+      </div>
+      <div class="text-xs text-amber-600">⚠ Phục hồi sẽ GHI ĐÈ dữ liệu hiện tại. Nên tải bản sao lưu trước khi phục hồi.</div>
     </div>
   </div>
   <button class="btn btn-p mt-3" onclick="saveSettings()">💾 Lưu cài đặt</button>
@@ -448,6 +466,30 @@ async function loadDrafts() {
 async function approveDraft(id) { await act(() => api('POST', `/api/drafts/${id}/approve`, {reply_text: $('#draftText' + id).value}), 'Đã duyệt – đang xếp hàng gửi'); loadDrafts(); }
 async function rejectDraft(id) { await act(() => api('POST', `/api/drafts/${id}/reject`), 'Đã bỏ qua'); loadDrafts(); }
 async function retryDraft(id) { await act(() => api('POST', `/api/drafts/${id}/retry`), 'Đã đưa lại hàng chờ duyệt'); loadDrafts(); }
+async function approveAll() {
+  if (!confirm('Duyệt gửi TẤT CẢ bản nháp đang chờ?')) return;
+  const r = await act(() => api('POST', '/api/drafts/approve-all'));
+  if (r) { toast(`Đã duyệt ${r.count} bản nháp`, 'ok'); loadDrafts(); }
+}
+async function rejectAll() {
+  if (!confirm('Bỏ qua TẤT CẢ bản nháp đang chờ?')) return;
+  const r = await act(() => api('POST', '/api/drafts/reject-all'));
+  if (r) { toast(`Đã bỏ qua ${r.count} bản nháp`, 'ok'); loadDrafts(); }
+}
+
+/* ---------------- backup & restore ---------------- */
+function downloadBackup() { window.open('/api/backup', '_blank'); toast('Đang tạo bản sao lưu...', 'info'); }
+async function restoreBackup(input) {
+  const f = input.files[0];
+  input.value = '';
+  if (!f) return;
+  if (!confirm(`Phục hồi từ "${f.name}"? Dữ liệu hiện tại (DB + session) sẽ bị GHI ĐÈ.`)) return;
+  const fd = new FormData();
+  fd.append('file', f);
+  toast('Đang phục hồi...', 'info');
+  const r = await act(() => api('POST', '/api/restore', fd, true));
+  if (r) { toast(`Đã phục hồi (${r.sessions} session). ${r.note || ''}`, 'ok'); setTimeout(() => location.reload(), 1500); }
+}
 
 /* ---------------- proxies ---------------- */
 async function loadProxies() {

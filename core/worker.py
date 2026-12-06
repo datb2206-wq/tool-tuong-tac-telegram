@@ -31,6 +31,29 @@ LEFT JOIN accounts a ON a.id = d.account_id
 RETRYABLE_KINDS = {"FLOOD_WAIT", "SLOWMODE_WAIT"}
 
 
+def _parse_user_blacklist(raw: str | None) -> set[str]:
+    """Danh sách user bị chặn → set chữ thường (username không dấu @, hoặc id)."""
+    if not raw:
+        return set()
+    import re
+    return {p.strip().lstrip("@").lower() for p in re.split(r"[\n,;]+", raw) if p.strip()}
+
+
+def within_hours(enabled: bool, start: int, end: int, now: datetime | None = None) -> bool:
+    """Kiểm tra thời điểm hiện tại có nằm trong khung giờ hoạt động không.
+
+    start == end hoặc chưa bật → luôn True. end < start → khung giờ qua đêm.
+    """
+    if not enabled or start == end:
+        return True
+    h = (now or datetime.now()).hour
+    start %= 24
+    end %= 24
+    if start < end:
+        return start <= h < end
+    return h >= start or h < end  # qua đêm, ví dụ 22h–6h
+
+
 class Worker:
     def __init__(
         self,
@@ -50,6 +73,7 @@ class Worker:
         self._stop = asyncio.Event()
         self._wake_scan = asyncio.Event()
         self._wake_send = asyncio.Event()
+        self._wake_health = asyncio.Event()
         self._inflight: set[int] = set()
         self._tasks: set[asyncio.Task] = set()
         self._loops: list[asyncio.Task] = []
@@ -65,6 +89,7 @@ class Worker:
         self._loops = [
             asyncio.create_task(self._scan_loop(), name="scan-loop"),
             asyncio.create_task(self._send_loop(), name="send-loop"),
+            asyncio.create_task(self._health_loop(), name="health-loop"),
             asyncio.create_task(self.notifier.poll_callbacks(self.handle_admin_callback, self._stop),
                                 name="admin-bot-poll"),
         ]
@@ -73,6 +98,7 @@ class Worker:
         self._stop.set()
         self._wake_scan.set()
         self._wake_send.set()
+        self._wake_health.set()
         for task in [*self._loops, *self._tasks]:
             task.cancel()
         await asyncio.gather(*self._loops, *self._tasks, return_exceptions=True)
@@ -82,6 +108,14 @@ class Worker:
     def wake(self) -> None:
         self._wake_scan.set()
         self._wake_send.set()
+        self._wake_health.set()
+
+    async def working_hours_ok(self) -> bool:
+        """True nếu đang trong khung giờ hoạt động (hoặc tính năng tắt)."""
+        if not await self.db.get_bool("WORKING_HOURS_ENABLED"):
+            return True
+        return within_hours(True, await self.db.get_int("WORKING_START", 8),
+                            await self.db.get_int("WORKING_END", 22))
 
     @property
     def inflight(self) -> list[int]:
@@ -104,7 +138,7 @@ class Worker:
     async def _scan_loop(self) -> None:
         while not self._stop.is_set():
             try:
-                if await self.db.get_bool("WORKER_ENABLED"):
+                if await self.db.get_bool("WORKER_ENABLED") and await self.working_hours_ok():
                     max_parallel = max(1, await self.db.get_int("MAX_PARALLEL_GROUPS", 3))
                     now = now_str()
                     due = await self.db.fetchall(
@@ -238,6 +272,7 @@ class Worker:
             await self._schedule_next(group_id)
             return {"status": "ERROR", "reason": str(exc)}
 
+        blacklist = _parse_user_blacklist(await self.db.get_setting("USER_BLACKLIST"))
         messages: list[ChatMessage] = []
         for m in reversed(list(raw_messages)):
             if getattr(m, "action", None) is not None:
@@ -246,6 +281,13 @@ class Worker:
             if not text:
                 continue
             name, username = self._sender(m)
+            # Bỏ qua tin của user bị chặn (không đưa vào ngữ cảnh, không trả lời họ).
+            sender = getattr(m, "sender", None)
+            sender_id = getattr(sender, "id", None)
+            if blacklist and not m.out and (
+                (username and username.lower() in blacklist) or (sender_id and str(sender_id) in blacklist)
+            ):
+                continue
             reply_to = m.reply_to.reply_to_msg_id if getattr(m, "reply_to", None) else None
             local_date = m.date.astimezone().strftime("%d/%m %H:%M") if m.date else ""
             messages.append(ChatMessage(
@@ -397,6 +439,55 @@ class Worker:
         await self._broadcast_draft(draft_id)
         return await self._draft(draft_id)
 
+    async def approve_all(self, actor: str = "web") -> int:
+        rows = await self.db.fetchall("SELECT id FROM draft_replies WHERE status='PENDING' ORDER BY id")
+        done = 0
+        for r in rows:
+            try:
+                await self.approve(r["id"], actor=actor)
+                done += 1
+            except ValueError:
+                pass
+        return done
+
+    async def reject_all(self, actor: str = "web") -> int:
+        rows = await self.db.fetchall("SELECT id FROM draft_replies WHERE status='PENDING' ORDER BY id")
+        done = 0
+        for r in rows:
+            try:
+                await self.reject(r["id"], actor=actor)
+                done += 1
+            except ValueError:
+                pass
+        return done
+
+    # ------------------------------------------------------------ health loop
+    async def _health_loop(self) -> None:
+        """Định kỳ tự kiểm tra Live/Die các tài khoản, kết nối lại, cảnh báo nếu có TK chết."""
+        while not self._stop.is_set():
+            minutes = await self.db.get_int("HEALTH_CHECK_MINUTES", 0)
+            try:
+                if minutes > 0:
+                    rows = await self.db.fetchall(
+                        "SELECT id FROM accounts WHERE enabled=1 AND status!='DIE' "
+                        "AND (paused_until IS NULL OR paused_until < ?)", (now_str(),))
+                    ids = [r["id"] for r in rows]
+                    if ids:
+                        results = await self.accounts.check_many(ids)
+                        dead = [r for r in results if r.get("status") in ("DIE", "ERROR")]
+                        if dead:
+                            await log_activity(self.db, "HEALTH_CHECK", level="WARNING", status="ISSUES",
+                                               detail=f"Tự kiểm tra: {len(dead)}/{len(ids)} tài khoản gặp vấn đề")
+                            from core.safety import _fire_and_forget
+                            _fire_and_forget(self.notifier.send(
+                                f"🩺 <b>Kiểm tra sức khỏe</b>: {len(dead)}/{len(ids)} tài khoản Die/lỗi. "
+                                "Kiểm tra tab Tài khoản."))
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.exception("Lỗi vòng kiểm tra sức khỏe")
+            await self._wait(self._wake_health, (minutes * 60) if minutes > 0 else 300)
+
     async def handle_admin_callback(self, action: str, draft_id: int, actor: str) -> str:
         try:
             if action == "approve":
@@ -488,6 +579,11 @@ class Worker:
             return "FAILED"
         if is_paused(group.get("paused_until")):
             await self._note(draft, f"Chờ nhóm hết tạm dừng ({group['paused_until']})")
+            return "WAITING"
+        if not await self.working_hours_ok():
+            s = await self.db.get_int("WORKING_START", 8)
+            e = await self.db.get_int("WORKING_END", 22)
+            await self._note(draft, f"Ngoài giờ hoạt động ({s}h–{e}h): chờ tới khung giờ để gửi")
             return "WAITING"
 
         acc_limit = account.get("daily_limit") or await self.db.get_int("ACCOUNT_DAILY_LIMIT", 20)

@@ -33,6 +33,15 @@ Bắt buộc đặt mật khẩu nếu mở tool ra ngoài localhost.
   mẫu vào bản nháp.
 - **Cấu hình AI riêng theo nhóm**: tab Nhóm → nút **🧠 AI** để đặt System Prompt / Whitelist /
   Blacklist riêng cho từng nhóm (bỏ trống = dùng cấu hình chung).
+- **Sao lưu & phục hồi**: tab Cài đặt → tải về 1 file zip gồm DB + toàn bộ `.session`, và phục hồi
+  lại khi cần (phục hồi sẽ ghi đè dữ liệu hiện tại).
+- **Giờ hoạt động**: chỉ gửi/phân tích trong khung giờ đặt sẵn (hỗ trợ khung qua đêm, VD 22→6).
+- **Tự kiểm tra sức khỏe tài khoản**: đặt `HEALTH_CHECK_MINUTES` > 0 để worker định kỳ tự Check
+  Live/Die, kết nối lại tài khoản rớt và cảnh báo qua Bot khi có tài khoản Die.
+- **Chặn người dùng + thao tác hàng loạt**: bỏ qua tin của user trong danh sách chặn; nút
+  **Duyệt tất cả / Bỏ qua tất cả** ở tab Duyệt tin.
+
+Thư mục dữ liệu có thể đổi qua biến môi trường `CRM_DATA_DIR` và `CRM_SESSIONS_DIR`.
 
 ## Thiết lập lần đầu (tab ⚙️ Cài đặt)
 
