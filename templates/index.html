@@ -255,10 +255,20 @@
       <label class="flex items-center gap-2"><input type="checkbox" data-key="REACTION_ENABLED" data-bool="1"> Thả reaction lên tin khách sau khi trả lời (chỉ với QUOTE_REPLY)</label>
       <label class="block">Emoji reaction<input data-key="REACTION_EMOJI" class="inp w-24" placeholder="👍"></label>
       <div class="text-xs text-slate-500">Giúp bạn nhìn vào nhóm biết câu hỏi nào CSKH đã xử lý. Nhóm tắt reaction hoặc emoji không hợp lệ thì tự bỏ qua, không ảnh hưởng việc gửi.</div>
+      <b class="text-base block pt-2">🔥 Reaction tương tác tự động</b>
+      <label class="flex items-center gap-2"><input type="checkbox" data-key="ENGAGE_REACTION_ENABLED" data-bool="1"> Cho phép thả Reaction tự động lên tin hữu ích của thành viên (kể cả khi AI không nhắn tin)</label>
+      <div class="grid grid-cols-2 gap-3">
+        <label>Tỷ lệ thả theo lượt quét (%)<input data-key="ENGAGE_REACTION_RATE" type="number" min="0" max="100" class="inp w-full" placeholder="40"></label>
+        <label>Tối đa reaction/ngày mỗi TK (0 = không giới hạn)<input data-key="ENGAGE_REACTION_DAILY_LIMIT" type="number" min="0" class="inp w-full"></label>
+        <label class="col-span-2">Emoji AI được chọn (phân tách bằng dấu phẩy)<input data-key="ENGAGE_REACTION_EMOJIS" class="inp w-full" placeholder="👍,❤️,🔥,👏"></label>
+      </div>
+      <div class="text-xs text-slate-500">AI chọn tin + emoji phù hợp; hệ thống chỉ thả với xác suất trên (khuyến nghị 30–50%) để tự nhiên. Có thể bật/tắt riêng từng nhóm trong "Cấu hình AI riêng".</div>
     </div>
     <div class="bg-white rounded-lg shadow p-4 space-y-3">
       <b class="text-base">🧠 AI Copilot</b>
       <label class="block">System Prompt (vai trò, giọng văn)<textarea data-key="SYSTEM_PROMPT" class="inp w-full h-48"></textarea></label>
+      <label class="block">🔗 Link tài liệu/Website mặc định (reference_url)<input data-key="REFERENCE_URL" class="inp w-full" placeholder="https://docs.example.com/huong-dan"></label>
+      <div class="text-xs text-slate-500">AI chỉ đính kèm link này ở cuối câu trả lời với nhóm <b>cho phép gửi link</b> (tự nhận diện từ quyền <code>embed_links</code> của nhóm, hoặc ghi đè trong cấu hình nhóm). Nhóm hạn chế link → AI trả lời thuần văn bản, mọi URL đều bị lọc bỏ.</div>
       <label class="block">Chủ đề / từ khoá cần hỗ trợ — Whitelist (mỗi dòng hoặc phân tách bằng dấu phẩy)<textarea data-key="TOPIC_WHITELIST" class="inp w-full h-28" placeholder="VD: lỗi đăng nhập, thanh toán, cấu hình tài khoản quảng cáo, chính sách hoàn tiền"></textarea></label>
       <label class="block">Chủ đề bỏ qua — Blacklist<textarea data-key="TOPIC_BLACKLIST" class="inp w-full h-24" placeholder="VD: chính trị, tranh cãi, đối thủ, crypto"></textarea></label>
       <label class="block">Chặn người dùng — bỏ qua tin của họ (username hoặc ID, mỗi dòng/dấu phẩy)<textarea data-key="USER_BLACKLIST" class="inp w-full h-20" placeholder="VD: spammer_user, 123456789"></textarea></label>
@@ -839,10 +849,21 @@ async function openGroupAI(id) {
     <label class="block text-sm">System Prompt riêng<textarea id="gaiPrompt" class="inp w-full h-28">${esc(cfg.ai_system_prompt)}</textarea></label>
     <label class="block text-sm mt-2">Whitelist riêng<textarea id="gaiWhite" class="inp w-full h-16">${esc(cfg.ai_whitelist)}</textarea></label>
     <label class="block text-sm mt-2">Blacklist riêng<textarea id="gaiBlack" class="inp w-full h-16">${esc(cfg.ai_blacklist)}</textarea></label>
+    <label class="block text-sm mt-2">🔗 Link tài liệu riêng (reference_url)<input id="gaiUrl" class="inp w-full" placeholder="Bỏ trống = dùng link mặc định" value="${esc(cfg.reference_url)}"></label>
+    <div class="grid grid-cols-2 gap-3 mt-2 text-sm">
+      <label>Chính sách link<select id="gaiLinks" class="inp w-full">${triOpts(cfg.allow_links, `Tự động theo quyền nhóm (${cfg.detected_links_allowed ? 'đang cho phép' : 'đang hạn chế'})`, 'Luôn cho phép đính kèm link', 'Cấm link — chỉ văn bản')}</select></label>
+      <label>Reaction tự động<select id="gaiReact" class="inp w-full">${triOpts(cfg.reactions_enabled, 'Theo cài đặt chung', 'Bật cho nhóm này', 'Tắt cho nhóm này')}</select></label>
+    </div>
+    <div class="text-xs mt-1 ${cfg.effective_allow_links ? 'text-emerald-600' : 'text-amber-600'}">Hiện tại: ${cfg.effective_allow_links ? (cfg.effective_reference_url ? 'AI được đính kèm ' + esc(cfg.effective_reference_url) : 'cho phép link nhưng chưa có link tài liệu → không chèn link') : 'chỉ trả lời thuần văn bản'} (${esc(cfg.link_reason)})</div>
     <div class="flex justify-end gap-2 mt-3"><button class="btn btn-s" onclick="closeModal()">Huỷ</button><button class="btn btn-p" onclick="saveGroupAI(${id})">Lưu</button></div>`);
 }
+function triOpts(cur, autoLabel, onLabel, offLabel) {
+  return [['auto', autoLabel], ['1', onLabel], ['0', offLabel]]
+    .map(([v, l]) => `<option value="${v}" ${String(cur) === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+}
 async function saveGroupAI(id) {
-  const body = { ai_system_prompt: $('#gaiPrompt').value, ai_whitelist: $('#gaiWhite').value, ai_blacklist: $('#gaiBlack').value };
+  const body = { ai_system_prompt: $('#gaiPrompt').value, ai_whitelist: $('#gaiWhite').value, ai_blacklist: $('#gaiBlack').value,
+    reference_url: $('#gaiUrl').value, allow_links: $('#gaiLinks').value, reactions_enabled: $('#gaiReact').value };
   if (await act(() => api('PUT', `/api/groups/${id}/ai`, body), 'Đã lưu cấu hình AI của nhóm')) closeModal();
 }
 

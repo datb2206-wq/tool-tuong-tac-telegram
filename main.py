@@ -9,6 +9,7 @@ import csv
 import io
 import logging
 import os
+import re
 import sys
 import uuid
 import zipfile
@@ -29,7 +30,7 @@ from core.auth import COOKIE_NAME, create_token, hash_password, verify_password,
 from core.events import LOG_SELECT, hub, log_activity
 from core.group_manager import GroupError, GroupManager
 from core.safety import AdminNotifier, CircuitBreaker
-from core.worker import DRAFT_SELECT, Worker
+from core.worker import DRAFT_SELECT, Worker, links_allowed_by_rights, resolve_link_policy
 from database import (
     BASE_DIR, DATA_DIR, DB_PATH, DEFAULT_SETTINGS, SESSIONS_DIR, UPLOADS_DIR,
     db, now_str, today_str,
@@ -748,7 +749,7 @@ async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
         "CHECK_INTERVAL_MIN", "CHECK_INTERVAL_MAX", "CONTEXT_MESSAGES", "MIN_NEW_MESSAGES",
         "ACCOUNT_DAILY_LIMIT", "GROUP_DAILY_LIMIT", "ACCOUNT_SEND_GAP_SECONDS", "DRAFT_EXPIRE_HOURS",
         "MAX_PARALLEL_GROUPS", "FLOOD_BUFFER_SECONDS", "HEALTH_CHECK_MINUTES",
-        "WORKING_START", "WORKING_END",
+        "WORKING_START", "WORKING_END", "ENGAGE_REACTION_RATE", "ENGAGE_REACTION_DAILY_LIMIT",
     }
     for key in int_keys & values.keys():
         try:
@@ -761,6 +762,10 @@ async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
     for hk in ("WORKING_START", "WORKING_END"):
         if hk in values and not 0 <= int(float(values[hk])) <= 23:
             raise ValueError(f"{hk} phải trong khoảng 0–23 (giờ)")
+    if "ENGAGE_REACTION_RATE" in values and not 0 <= int(float(values["ENGAGE_REACTION_RATE"])) <= 100:
+        raise ValueError("ENGAGE_REACTION_RATE phải trong khoảng 0–100 (%)")
+    if "REFERENCE_URL" in values:
+        values["REFERENCE_URL"] = _clean_reference_url(values["REFERENCE_URL"])
     if "CHECK_INTERVAL_MIN" in values and "CHECK_INTERVAL_MAX" in values:
         if int(float(values["CHECK_INTERVAL_MIN"])) > int(float(values["CHECK_INTERVAL_MAX"])):
             raise ValueError("CHECK_INTERVAL_MIN phải ≤ CHECK_INTERVAL_MAX")
@@ -783,15 +788,47 @@ async def test_ai() -> dict[str, Any]:
 
 
 # ------------------------------------------------------ cấu hình AI theo nhóm
+def _clean_reference_url(raw: Any) -> str:
+    """Chuẩn hoá link tài liệu: trống, hoặc 1 URL http(s)/t.me hợp lệ (không khoảng trắng)."""
+    url = str(raw or "").strip()
+    if not url:
+        return ""
+    if url.lower().startswith("t.me/"):
+        url = "https://" + url
+    if not re.match(r"^https?://[^\s/$.?#][^\s]*$", url, re.IGNORECASE):
+        raise ValueError("Link tài liệu phải là URL dạng https://... (không chứa khoảng trắng)")
+    return url
+
+
+def _tri_state(raw: Any) -> int | None:
+    """'auto'/''/None → None (theo mặc định); '1'/true → 1; '0'/false → 0."""
+    value = str(raw if raw is not None else "").strip().lower()
+    if value in ("", "auto", "none", "null"):
+        return None
+    return 1 if value in ("1", "true", "on", "yes") else 0
+
+
 @app.get("/api/groups/{group_id}/ai")
 async def get_group_ai(group_id: int) -> dict[str, Any]:
     group = await db.get_group(group_id)
     if not group:
         raise HTTPException(404, "Nhóm không tồn tại")
+
+    def tri(v: Any) -> str:
+        return "auto" if v is None else str(int(v))
+
+    allow, url, reason = resolve_link_policy(group, await db.get_setting("REFERENCE_URL"))
     return {
         "ai_system_prompt": group.get("ai_system_prompt") or "",
         "ai_whitelist": group.get("ai_whitelist") or "",
         "ai_blacklist": group.get("ai_blacklist") or "",
+        "reference_url": group.get("reference_url") or "",
+        "allow_links": tri(group.get("allow_links")),
+        "reactions_enabled": tri(group.get("reactions_enabled")),
+        "detected_links_allowed": links_allowed_by_rights(group.get("banned_rights_json")),
+        "effective_allow_links": allow,
+        "effective_reference_url": url or "",
+        "link_reason": reason,
     }
 
 
@@ -804,6 +841,12 @@ async def set_group_ai(group_id: int, payload: dict[str, Any]) -> dict[str, Any]
         "ai_whitelist": (payload.get("ai_whitelist") or "").strip() or None,
         "ai_blacklist": (payload.get("ai_blacklist") or "").strip() or None,
     }
+    if "reference_url" in payload:
+        fields["reference_url"] = _clean_reference_url(payload.get("reference_url")) or None
+    if "allow_links" in payload:
+        fields["allow_links"] = _tri_state(payload.get("allow_links"))
+    if "reactions_enabled" in payload:
+        fields["reactions_enabled"] = _tri_state(payload.get("reactions_enabled"))
     await db.update_fields("groups", group_id, fields)
     await hub.broadcast("group", {"id": group_id})
     return {"ok": True}

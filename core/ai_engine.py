@@ -32,6 +32,14 @@ class AIDecision(BaseModel):
         default=None, description="id tin nhắn cần trả lời đích danh (chỉ khi QUOTE_REPLY), ngược lại null"
     )
     reply_text: str = Field(description="Nội dung trả lời; chuỗi rỗng nếu SKIP")
+    reaction_emoji: Optional[str] = Field(
+        default=None,
+        description="Một emoji để thả lên tin nhắn hữu ích của thành viên khác (chỉ chọn trong danh sách cho phép), "
+                    "hoặc null nếu không có tin nào đáng thả",
+    )
+    reaction_target_id: Optional[int] = Field(
+        default=None, description="id tin nhắn sẽ thả reaction_emoji (không phải tin [CỦA TÔI]), hoặc null"
+    )
 
 
 @dataclass
@@ -51,16 +59,43 @@ class AIError(Exception):
 
 HARD_RULES = """
 === QUY TẮC BẮT BUỘC (hệ thống) ===
-1. Đọc kỹ tin nhắn ghim và cây trả lời (reply_to) để hiểu đúng luồng hội thoại.
+1. Đọc kỹ tin nhắn ghim và cây trả lời (reply_to) để hiểu đúng luồng hội thoại. Ưu tiên tìm CÂU HỎI hoặc
+   chủ đề thảo luận THỰC TẾ của các thành viên khác (đặc biệt tin [MỚI]) để trả lời đúng trọng tâm.
 2. Chỉ hỗ trợ các câu hỏi/nhu cầu thuộc DANH SÁCH CHỦ ĐỀ HỖ TRỢ (nếu danh sách trống: mọi câu hỏi chuyên môn liên quan tới sản phẩm/dịch vụ của doanh nghiệp).
 3. Nếu hội thoại thuộc CHỦ ĐỀ BỎ QUA, là chuyện phiếm, tranh cãi, chính trị, hoặc câu hỏi đã được người khác trả lời đầy đủ → action = "SKIP".
 4. Không bao giờ trả lời tin nhắn được đánh dấu [CỦA TÔI] (đó là tin do chính tài khoản này gửi). Không lặp lại ý mình đã nói.
-5. TUYỆT ĐỐI KHÔNG chèn đường link, URL, tên miền, mã giới thiệu, lời mời inbox/nhắn riêng hay nội dung quảng cáo.
+5. Không chèn mã giới thiệu, lời mời inbox/nhắn riêng hay nội dung quảng cáo. Quy tắc về đường link: xem mục
+   CHÍNH SÁCH LINK bên dưới (bắt buộc tuân thủ).
 6. Không bịa đặt thông tin, giá cả, chính sách. Nếu không chắc chắn → "SKIP".
 7. QUOTE_REPLY: khi có một câu hỏi cụ thể của một người → target_message_id = id của tin nhắn đó (phải là id có trong danh sách).
    GENERAL_CHAT: khi nhiều người cùng hỏi một vấn đề, trả lời chung cho cả nhóm → target_message_id = null.
-8. reply_text viết đúng ngôn ngữ chủ đạo của nhóm, ngắn gọn, tự nhiên, chuyên nghiệp; không dùng markdown, không ký tên.
-9. Trả về DUY NHẤT một JSON đúng schema.
+8. reply_text viết đúng ngôn ngữ chủ đạo của nhóm, ngắn gọn, giọng thân thiện tự nhiên như một thành viên có kinh
+   nghiệm trong cộng đồng (không văn mẫu, không giọng quảng cáo); không dùng markdown, không ký tên.
+9. REACTION: độc lập với action (kể cả khi SKIP). Nếu có một tin của thành viên KHÁC thật sự hữu ích (chia sẻ kinh
+   nghiệm, câu trả lời đúng cho người khác, lời cảm ơn/thông báo tích cực) → reaction_target_id = id tin đó và
+   reaction_emoji = MỘT emoji trong DANH SÁCH EMOJI ĐƯỢC PHÉP phù hợp nội dung. Không thả lên tin [CỦA TÔI], tin
+   tiêu cực, tranh cãi, spam/quảng cáo. Không có tin phù hợp → cả hai = null.
+10. Trả về DUY NHẤT một JSON đúng schema.
+"""
+
+LINKS_ALLOWED_RULE = """
+=== CHÍNH SÁCH LINK CỦA NHÓM: ĐƯỢC PHÉP CHIA SẺ LINK ===
+- Giải đáp câu hỏi một cách tự nhiên trước. Nếu câu trả lời có ích khi kèm tài liệu, khéo léo đính kèm ĐÚNG link
+  tham khảo sau ở CUỐI câu trả lời (dạng "chi tiết/hướng dẫn tham khảo thêm: <link>"), viết nguyên văn, không rút gọn:
+  {url}
+- Chỉ được dùng đúng link trên; KHÔNG chèn bất kỳ URL/tên miền nào khác.
+"""
+
+LINKS_ALLOWED_NO_URL_RULE = """
+=== CHÍNH SÁCH LINK CỦA NHÓM ===
+- Không có link tham khảo được cấu hình → KHÔNG chèn bất kỳ URL hay tên miền nào; chỉ trả lời bằng văn bản.
+"""
+
+LINKS_FORBIDDEN_RULE = """
+=== CHÍNH SÁCH LINK CỦA NHÓM: CẤM GỬI LINK ===
+- Nhóm hạn chế gửi link: CHỈ trả lời thuần văn bản (chia sẻ kinh nghiệm, giải đáp trực tiếp vấn đề).
+- TUYỆT ĐỐI KHÔNG chèn URL, tên miền (kể cả viết tách/ẩn như "abc chấm com"), username kênh, hay gợi ý
+  "xem link/website" để tránh vi phạm nội quy và bị xoá tin.
 """
 
 URL_RE = re.compile(
@@ -70,6 +105,13 @@ URL_RE = re.compile(
 )
 
 
+def parse_emojis(raw: str | None) -> list[str]:
+    """Danh sách emoji cho phép (phân tách bằng dấu phẩy/khoảng trắng/xuống dòng)."""
+    if not raw:
+        return []
+    return [p.strip() for p in re.split(r"[\s,;]+", raw) if p.strip()]
+
+
 def parse_keywords(raw: str | None) -> list[str]:
     if not raw:
         return []
@@ -77,8 +119,14 @@ def parse_keywords(raw: str | None) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def strip_links(text: str) -> str:
+def strip_links(text: str, keep_url: str | None = None) -> str:
+    """Xoá mọi URL/tên miền khỏi text; nếu có keep_url thì giữ nguyên các lần xuất hiện của đúng link đó."""
+    placeholder = "\x00REFURL\x00"
+    if keep_url:
+        text = text.replace(keep_url, placeholder)
     cleaned = URL_RE.sub("", text)
+    if keep_url:
+        cleaned = cleaned.replace(placeholder, keep_url)
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
@@ -109,9 +157,22 @@ class AIEngine:
         whitelist: list[str],
         blacklist: list[str],
         new_since_id: int,
+        allow_links: bool = False,
+        reference_url: str | None = None,
+        reaction_emojis: list[str] | None = None,
     ) -> str:
         lines: list[str] = []
         lines.append(f"NHÓM: {group_title}")
+        if allow_links and reference_url:
+            lines.append(f"CHÍNH SÁCH LINK: allow_links=true | reference_url={reference_url}")
+        elif allow_links:
+            lines.append("CHÍNH SÁCH LINK: allow_links=true | reference_url=(không có) → không chèn link")
+        else:
+            lines.append("CHÍNH SÁCH LINK: allow_links=false → chỉ trả lời thuần văn bản, không URL/tên miền")
+        lines.append(
+            "DANH SÁCH EMOJI ĐƯỢC PHÉP (reaction): "
+            + (" ".join(reaction_emojis) if reaction_emojis else "(không thả reaction → null)")
+        )
         if group_tag:
             lines.append(f"PHÂN LOẠI NHÓM: {group_tag}")
         lines.append(
@@ -148,6 +209,9 @@ class AIEngine:
         override_system_prompt: str | None = None,
         override_whitelist: str | None = None,
         override_blacklist: str | None = None,
+        allow_links: bool = False,
+        reference_url: str | None = None,
+        reaction_emojis: list[str] | None = None,
     ) -> AIDecision:
         settings = await self.db.get_settings()
         # Ưu tiên cấu hình riêng của nhóm (nếu có), ngược lại dùng cấu hình chung.
@@ -177,9 +241,19 @@ class AIEngine:
             whitelist=whitelist,
             blacklist=blacklist,
             new_since_id=new_since_id,
+            allow_links=allow_links,
+            reference_url=reference_url,
+            reaction_emojis=reaction_emojis,
         )
+        reference_url = (reference_url or "").strip() or None
+        if allow_links and reference_url:
+            link_rule = LINKS_ALLOWED_RULE.format(url=reference_url)
+        elif allow_links:
+            link_rule = LINKS_ALLOWED_NO_URL_RULE
+        else:
+            link_rule = LINKS_FORBIDDEN_RULE
         config = genai_types.GenerateContentConfig(
-            system_instruction=system_prompt.strip() + "\n" + HARD_RULES,
+            system_instruction=system_prompt.strip() + "\n" + HARD_RULES + link_rule,
             response_mime_type="application/json",
             response_schema=AIDecision,
             temperature=temperature,
@@ -212,7 +286,11 @@ class AIEngine:
             raise AIError(f"Gemini không phản hồi: {last_error}")
 
         decision = self._parse(response)
-        return self._sanitize(decision, messages, blacklist)
+        return self._sanitize(
+            decision, messages, blacklist,
+            keep_url=reference_url if allow_links else None,
+            reaction_emojis=reaction_emojis or [],
+        )
 
     @staticmethod
     def _parse(response: Any) -> AIDecision:
@@ -229,22 +307,49 @@ class AIEngine:
             raise AIError(f"JSON không đúng schema: {text[:300]}") from exc
 
     @staticmethod
-    def _sanitize(decision: AIDecision, messages: list[ChatMessage], blacklist: list[str]) -> AIDecision:
+    def _sanitize_reaction(
+        decision: AIDecision, valid_ids: set[int], allowed: list[str]
+    ) -> tuple[str | None, int | None]:
+        emoji = (decision.reaction_emoji or "").strip()
+        target = decision.reaction_target_id
+        if not emoji or not allowed or target not in valid_ids:
+            return None, None
+        if emoji not in allowed:
+            # AI đôi khi thêm/bớt ký tự biến thể (U+FE0F): so khớp lỏng trước khi bỏ.
+            bare = emoji.replace("\ufe0f", "")
+            emoji = next((e for e in allowed if e.replace("\ufe0f", "") == bare), "")
+            if not emoji:
+                return None, None
+        return emoji, target
+
+    @classmethod
+    def _sanitize(
+        cls,
+        decision: AIDecision,
+        messages: list[ChatMessage],
+        blacklist: list[str],
+        keep_url: str | None = None,
+        reaction_emojis: list[str] | None = None,
+    ) -> AIDecision:
         valid_ids = {m.id for m in messages if not m.is_self}
         topic = (decision.topic_summary or "").strip()[:500]
-        if decision.action == ReplyAction.SKIP:
-            return AIDecision(action=ReplyAction.SKIP, topic_summary=topic, target_message_id=None, reply_text="")
+        r_emoji, r_target = cls._sanitize_reaction(decision, valid_ids, reaction_emojis or [])
 
-        reply = strip_links(decision.reply_text or "")[:1500]
+        def skip(summary: str) -> AIDecision:
+            return AIDecision(action=ReplyAction.SKIP, topic_summary=summary, target_message_id=None,
+                              reply_text="", reaction_emoji=r_emoji, reaction_target_id=r_target)
+
+        if decision.action == ReplyAction.SKIP:
+            return skip(topic)
+
+        # Nhóm cấm link → xoá mọi URL; nhóm cho phép → chỉ giữ đúng reference_url.
+        reply = strip_links(decision.reply_text or "", keep_url=keep_url)[:1500]
         if not reply:
-            return AIDecision(action=ReplyAction.SKIP, topic_summary=topic or "Không có nội dung trả lời",
-                              target_message_id=None, reply_text="")
+            return skip(topic or "Không có nội dung trả lời")
         lowered = reply.lower()
         for word in blacklist:
             if word.lower() in lowered:
-                return AIDecision(action=ReplyAction.SKIP,
-                                  topic_summary=f"{topic} (bỏ qua: câu trả lời chứa từ khoá cấm '{word}')",
-                                  target_message_id=None, reply_text="")
+                return skip(f"{topic} (bỏ qua: câu trả lời chứa từ khoá cấm '{word}')")
 
         action = decision.action
         target = decision.target_message_id
@@ -253,7 +358,8 @@ class AIEngine:
             target = None
         if action == ReplyAction.GENERAL_CHAT:
             target = None
-        return AIDecision(action=action, topic_summary=topic, target_message_id=target, reply_text=reply)
+        return AIDecision(action=action, topic_summary=topic, target_message_id=target, reply_text=reply,
+                          reaction_emoji=r_emoji, reaction_target_id=r_target)
 
     async def test_connection(self) -> tuple[bool, str]:
         try:

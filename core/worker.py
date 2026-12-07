@@ -3,19 +3,20 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from telethon import errors, types, utils
 
 from core.account_manager import AccountError, AccountManager
-from core.ai_engine import AIDecision, AIEngine, AIError, ChatMessage, ReplyAction
+from core.ai_engine import AIDecision, AIEngine, AIError, ChatMessage, ReplyAction, parse_emojis
 from core.events import hub, log_activity
 from core.group_manager import GroupError, GroupManager
 from core.safety import AdminNotifier, CircuitBreaker, account_ready, group_ready, is_paused
-from database import FOREVER, TIME_FMT, Database, now_str, shift_str
+from database import FOREVER, TIME_FMT, Database, now_str, shift_str, today_str
 
 logger = logging.getLogger("crm.worker")
 
@@ -37,6 +38,58 @@ def _parse_user_blacklist(raw: str | None) -> set[str]:
         return set()
     import re
     return {p.strip().lstrip("@").lower() for p in re.split(r"[\n,;]+", raw) if p.strip()}
+
+
+def _rights_ban_active(rights: dict[str, Any] | None, flag: str, check_until: bool) -> bool:
+    """True nếu quyền `flag` đang bị cấm trong dict ChatBannedRights (đã lưu ở banned_rights_json)."""
+    if not rights or not rights.get(flag):
+        return False
+    if check_until and rights.get("until_date"):
+        try:
+            until = datetime.fromisoformat(str(rights["until_date"]))
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=timezone.utc)
+            now = datetime.now(timezone.utc)
+            if until.year < 2037 and until <= now:
+                return False  # lệnh hạn chế riêng đã hết hạn
+        except ValueError:
+            pass
+    return True
+
+
+def links_allowed_by_rights(banned_rights_json: str | None) -> bool:
+    """Suy ra nhóm có cho tài khoản gửi link không, dựa trên ChatBannedRights đã lưu.
+
+    Bị chặn nếu quyền mặc định của nhóm hoặc hạn chế riêng của tài khoản cấm `embed_links`
+    (hoặc cấm gửi tin). Admin/creator luôn được phép. Chưa có dữ liệu quyền → coi như KHÔNG cho phép
+    (an toàn: thà trả lời thuần văn bản còn hơn bị xoá tin).
+    """
+    if not banned_rights_json:
+        return False
+    try:
+        rights = json.loads(banned_rights_json) or {}
+    except (TypeError, ValueError):
+        return False
+    if rights.get("is_admin"):
+        return True
+    if "default_banned_rights" not in rights:
+        return False  # chưa kiểm tra quyền nhóm lần nào
+    for key, check_until in (("default_banned_rights", False), ("my_banned_rights", True)):
+        r = rights.get(key) or {}
+        if any(_rights_ban_active(r, flag, check_until) for flag in ("embed_links", "send_messages", "view_messages")):
+            return False
+    return True
+
+
+def resolve_link_policy(group: dict[str, Any], global_url: str | None) -> tuple[bool, str | None, str]:
+    """→ (allow_links, reference_url, lý do). Cấu hình nhóm (allow_links 0/1) ghi đè quyền Telegram."""
+    url = (group.get("reference_url") or "").strip() or (global_url or "").strip() or None
+    override = group.get("allow_links")
+    if override is not None:
+        allow = bool(int(override))
+        return allow, url, "cấu hình nhóm: " + ("cho phép link" if allow else "cấm link")
+    allow = links_allowed_by_rights(group.get("banned_rights_json"))
+    return allow, url, "quyền Telegram: " + ("cho phép embed_links" if allow else "hạn chế embed_links/chưa rõ")
 
 
 def within_hours(enabled: bool, start: int, end: int, now: datetime | None = None) -> bool:
@@ -321,6 +374,10 @@ class Worker:
             await self._schedule_next(group_id)
             return {"status": "HAS_PENDING"}
 
+        allow_links, reference_url, link_reason = resolve_link_policy(
+            group, await self.db.get_setting("REFERENCE_URL"))
+        engage = await self._engage_enabled(group)
+        reaction_emojis = parse_emojis(await self.db.get_setting("ENGAGE_REACTION_EMOJIS")) if engage else []
         try:
             decision = await self.ai.analyze(
                 group_title=group.get("title") or group["chat_ref"],
@@ -331,6 +388,9 @@ class Worker:
                 override_system_prompt=group.get("ai_system_prompt"),
                 override_whitelist=group.get("ai_whitelist"),
                 override_blacklist=group.get("ai_blacklist"),
+                allow_links=allow_links,
+                reference_url=reference_url,
+                reaction_emojis=reaction_emojis,
             )
         except AIError as exc:
             await log_activity(self.db, "ANALYZE", level="ERROR", account_id=account_id, group_id=group_id,
@@ -341,10 +401,15 @@ class Worker:
         await self.db.update_fields("groups", group_id, {"last_seen_msg_id": newest_id})
         last_text = new_messages[-1].text if new_messages else None
 
+        # Thả reaction tương tác (độc lập với việc có nhắn tin hay không).
+        if engage and decision.reaction_emoji and decision.reaction_target_id:
+            await self._engage_reaction(client, entity, group, account_id, decision, messages)
+
         if decision.action == ReplyAction.SKIP:
             await log_activity(self.db, "ANALYZE", account_id=account_id, group_id=group_id, status="SKIP",
                                topic=decision.topic_summary, original_message=last_text,
-                               detail=f"Đã phân tích {len(messages)} tin ({len(new_messages)} mới)")
+                               detail=f"Đã phân tích {len(messages)} tin ({len(new_messages)} mới); "
+                                      f"link: {link_reason}")
             await self._schedule_next(group_id)
             return {"status": "SKIP", "topic": decision.topic_summary}
 
@@ -357,12 +422,70 @@ class Worker:
             topic=decision.topic_summary,
             original_message=target.text if target else last_text,
             reply_text=decision.reply_text,
-            detail=f"Bản nháp #{draft_id} ({decision.action.value})",
+            detail=f"Bản nháp #{draft_id} ({decision.action.value}); link: {link_reason}",
         )
         await self._schedule_next(group_id)
         if auto:
             self._wake_send.set()
         return {"status": "DRAFT", "draft_id": draft_id, "auto": auto}
+
+    async def _engage_enabled(self, group: dict[str, Any]) -> bool:
+        """Reaction tương tác: cấu hình nhóm (reactions_enabled 0/1) ghi đè cấu hình chung."""
+        override = group.get("reactions_enabled")
+        if override is not None:
+            return bool(int(override))
+        return await self.db.get_bool("ENGAGE_REACTION_ENABLED")
+
+    async def _engage_reaction(
+        self,
+        client: Any,
+        entity: Any,
+        group: dict[str, Any],
+        account_id: int,
+        decision: AIDecision,
+        messages: list[ChatMessage],
+    ) -> None:
+        """Thả reaction AI gợi ý lên tin hữu ích của thành viên khác, theo tỷ lệ ngẫu nhiên & giới hạn/ngày.
+
+        Best-effort: lỗi reaction không bao giờ làm hỏng lượt phân tích. Riêng FloodWait được chuyển
+        cho CircuitBreaker để tạm dừng tài khoản đúng quy tắc an toàn.
+        """
+        group_id = int(group["id"])
+        target_id = int(decision.reaction_target_id or 0)
+        emoji = decision.reaction_emoji or ""
+        rate = min(100, max(0, await self.db.get_int("ENGAGE_REACTION_RATE", 40)))
+        if random.randint(1, 100) > rate:
+            return
+        # Tin sẽ được QUOTE_REPLY + đánh dấu "đã xử lý" bằng reaction riêng → không thả 2 lần.
+        if (decision.action == ReplyAction.QUOTE_REPLY and decision.target_message_id == target_id
+                and await self.db.get_bool("REACTION_ENABLED")):
+            return
+        daily = await self.db.get_int("ENGAGE_REACTION_DAILY_LIMIT", 30)
+        if daily > 0:
+            used = int(await self.db.fetchval(
+                "SELECT COUNT(*) FROM activity_logs WHERE event='REACTION' AND status='SENT' "
+                "AND account_id=? AND substr(created_at,1,10)=?", (account_id, today_str()), 0))
+            if used >= daily:
+                return
+        target = next((m for m in messages if m.id == target_id), None)
+        try:
+            from telethon.tl import functions
+            await asyncio.sleep(random.uniform(2, 6))  # nhịp "đọc tin" tự nhiên trước khi thả
+            await client(functions.messages.SendReactionRequest(
+                peer=entity, msg_id=target_id, reaction=[types.ReactionEmoji(emoticon=emoji)],
+            ))
+        except errors.FloodWaitError as exc:
+            await self.breaker.handle(exc, account_id=account_id, group_id=group_id, context="Thả reaction")
+            return
+        except Exception as exc:  # noqa: BLE001 — nhóm tắt reaction / emoji không được phép...
+            await log_activity(self.db, "REACTION", level="INFO", account_id=account_id, group_id=group_id,
+                               status="FAILED", original_message=target.text if target else None,
+                               detail=f"Không thả được {emoji} lên tin #{target_id}: {type(exc).__name__}")
+            return
+        await log_activity(self.db, "REACTION", account_id=account_id, group_id=group_id, status="SENT",
+                           topic=decision.topic_summary, original_message=target.text if target else None,
+                           detail=f"Thả {emoji} lên tin #{target_id}"
+                                  + (f" của {target.sender_name}" if target else ""))
 
     async def _create_draft(
         self,

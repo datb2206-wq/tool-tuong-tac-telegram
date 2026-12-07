@@ -93,6 +93,13 @@ DEFAULT_SETTINGS: dict[str, str] = {
     # Thả reaction đánh dấu tin của khách đã được CSKH xử lý (chỉ với QUOTE_REPLY)
     "REACTION_ENABLED": "0",
     "REACTION_EMOJI": "👍",
+    # Link tài liệu/website mặc định AI được phép đính kèm (chỉ khi nhóm cho phép gửi link)
+    "REFERENCE_URL": "",
+    # Tự thả reaction tương tác theo ngữ cảnh (kể cả khi AI quyết định SKIP)
+    "ENGAGE_REACTION_ENABLED": "0",
+    "ENGAGE_REACTION_RATE": "40",           # % số lượt quét được phép thả reaction (0–100)
+    "ENGAGE_REACTION_DAILY_LIMIT": "30",    # tối đa reaction/ngày mỗi tài khoản (0 = không giới hạn)
+    "ENGAGE_REACTION_EMOJIS": "👍,❤️,🔥,👏",  # danh sách emoji AI được chọn
 
     # Bảo mật Dashboard
     "DASHBOARD_PASSWORD_HASH": "",   # trống = không bắt đăng nhập (chế độ mở, chỉ localhost)
@@ -169,6 +176,9 @@ CREATE TABLE IF NOT EXISTS groups (
     ai_system_prompt  TEXT,
     ai_whitelist      TEXT,
     ai_blacklist      TEXT,
+    reference_url     TEXT,
+    allow_links       INTEGER,
+    reactions_enabled INTEGER,
     created_at        TEXT NOT NULL
 );
 
@@ -249,9 +259,13 @@ class Database:
 
         # Thêm cột cấu hình AI riêng theo nhóm nếu DB cũ chưa có.
         cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(groups)")}
-        for col in ("ai_system_prompt", "ai_whitelist", "ai_blacklist"):
+        for col in ("ai_system_prompt", "ai_whitelist", "ai_blacklist", "reference_url"):
             if col not in cols:
                 await self._conn.execute(f"ALTER TABLE groups ADD COLUMN {col} TEXT")
+        # allow_links / reactions_enabled: NULL = tự động / theo cấu hình chung, 1 = bật, 0 = tắt.
+        for col in ("allow_links", "reactions_enabled"):
+            if col not in cols:
+                await self._conn.execute(f"ALTER TABLE groups ADD COLUMN {col} INTEGER")
         await self._conn.commit()
 
         # Sinh AUTH_SECRET ngẫu nhiên lần đầu để ký cookie phiên đăng nhập.
