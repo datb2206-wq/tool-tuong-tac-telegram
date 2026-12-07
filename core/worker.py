@@ -552,6 +552,26 @@ class Worker:
             await self.db.update_fields("draft_replies", draft["id"], {"error": note})
             await self._broadcast_draft(draft["id"])
 
+    async def _mark_handled(self, client: Any, entity: Any, msg_id: int) -> None:
+        """Thả reaction (mặc định 👍) lên tin gốc của khách để đánh dấu đã xử lý.
+
+        Best-effort: mọi lỗi (nhóm tắt reaction, không có quyền, emoji không hợp lệ...)
+        đều bỏ qua êm, không được làm hỏng việc gửi bản nháp đã thành công.
+        """
+        try:
+            if not await self.db.get_bool("REACTION_ENABLED"):
+                return
+            emoji = (await self.db.get_setting("REACTION_EMOJI") or "👍").strip()
+            if not emoji:
+                return
+            from telethon.tl import functions
+            await client(functions.messages.SendReactionRequest(
+                peer=entity, msg_id=msg_id,
+                reaction=[types.ReactionEmoji(emoticon=emoji)],
+            ))
+        except Exception:  # noqa: BLE001 — reaction chỉ là phụ, không bao giờ làm fail việc gửi
+            logger.debug("Không thả được reaction cho tin %s", msg_id, exc_info=True)
+
     async def _try_send(self, draft_id: int) -> str:
         draft = await self.db.fetchone("SELECT * FROM draft_replies WHERE id=?", (draft_id,))
         if not draft or draft["status"] != "APPROVED":
@@ -637,6 +657,9 @@ class Worker:
                         sent = await client.send_message(entity, draft["reply_text"], link_preview=False)
                     else:
                         raise
+                # Đánh dấu tin gốc của khách là đã được CSKH xử lý bằng một reaction.
+                if draft["action"] == "QUOTE_REPLY" and draft["target_message_id"]:
+                    await self._mark_handled(client, entity, int(draft["target_message_id"]))
         except errors.RPCError as exc:
             kind = await self.breaker.handle(exc, account_id=account_id, group_id=group_id,
                                              context=f"Gửi bản nháp #{draft_id}")

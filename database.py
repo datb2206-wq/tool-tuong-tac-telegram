@@ -90,6 +90,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "HEALTH_CHECK_MINUTES": "0",
     # Danh sách user bỏ qua (username hoặc id, mỗi dòng/ dấu phẩy)
     "USER_BLACKLIST": "",
+    # Thả reaction đánh dấu tin của khách đã được CSKH xử lý (chỉ với QUOTE_REPLY)
+    "REACTION_ENABLED": "0",
+    "REACTION_EMOJI": "👍",
+
     # Bảo mật Dashboard
     "DASHBOARD_PASSWORD_HASH": "",   # trống = không bắt đăng nhập (chế độ mở, chỉ localhost)
     "AUTH_SECRET": "",               # tự sinh ngẫu nhiên lần đầu chạy

@@ -251,6 +251,10 @@
         <label>Giờ kết thúc (0–23)<input data-key="WORKING_END" type="number" min="0" max="23" class="inp w-full"></label>
       </div>
       <div class="text-xs text-slate-500">Nếu giờ kết thúc nhỏ hơn giờ bắt đầu = khung qua đêm (VD 22→6).</div>
+      <b class="text-base block pt-2">👍 Đánh dấu đã xử lý</b>
+      <label class="flex items-center gap-2"><input type="checkbox" data-key="REACTION_ENABLED" data-bool="1"> Thả reaction lên tin khách sau khi trả lời (chỉ với QUOTE_REPLY)</label>
+      <label class="block">Emoji reaction<input data-key="REACTION_EMOJI" class="inp w-24" placeholder="👍"></label>
+      <div class="text-xs text-slate-500">Giúp bạn nhìn vào nhóm biết câu hỏi nào CSKH đã xử lý. Nhóm tắt reaction hoặc emoji không hợp lệ thì tự bỏ qua, không ảnh hưởng việc gửi.</div>
     </div>
     <div class="bg-white rounded-lg shadow p-4 space-y-3">
       <b class="text-base">🧠 AI Copilot</b>
