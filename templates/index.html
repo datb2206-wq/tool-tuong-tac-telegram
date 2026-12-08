@@ -8,7 +8,10 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
-  .tab-btn.active { background:#1e293b; color:#fff; }
+  .tab-btn.btn { font-size:16px; font-weight:600; padding:10px 18px; border-radius:8px; }
+  .tab-btn.btn:hover { background:#e2e8f0; }
+  .tab-btn.active, .tab-btn.active:hover { background:#1e293b; color:#fff; }
+  .tab-btn .badge { font-size:12px; }
   .badge { display:inline-block; padding:1px 8px; border-radius:9999px; font-size:11px; font-weight:600; white-space:nowrap; }
   .tbl th { position:sticky; top:0; background:#f8fafc; z-index:1; }
   .tbl td, .tbl th { padding:6px 8px; border-bottom:1px solid #e2e8f0; vertical-align:top; }
@@ -75,7 +78,7 @@
   </div>
 </header>
 
-<nav class="bg-white border-b px-4 py-2 flex gap-1 flex-wrap sticky top-0 z-20">
+<nav class="bg-white border-b px-4 py-2.5 flex gap-2 flex-wrap sticky top-0 z-20 shadow-sm">
   <button class="tab-btn btn active" data-tab="dashboard">📊 Tổng quan</button>
   <button class="tab-btn btn" data-tab="drafts">📝 Duyệt tin <span id="pendingBadge" class="badge bg-amber-400 text-slate-900 hidden">0</span></button>
   <button class="tab-btn btn" data-tab="accounts">👤 Tài khoản</button>
