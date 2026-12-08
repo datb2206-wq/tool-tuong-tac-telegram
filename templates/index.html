@@ -26,13 +26,36 @@
 </style>
 </head>
 <body class="bg-slate-100 text-slate-800 text-sm">
+<script>window.LICENSE = {{ license | tojson }};</script>
 {% raw %}
+<!-- ================= LICENSE LOCK ================= -->
+<div id="licenseLock" class="fixed inset-0 z-[100] bg-slate-900/95 backdrop-blur hidden items-center justify-center p-4">
+  <div class="bg-white rounded-xl shadow-2xl w-full max-w-md p-6 space-y-4">
+    <div class="text-center space-y-1">
+      <div class="text-4xl">🔐</div>
+      <div class="text-lg font-bold">Kích hoạt TeleCRM Copilot</div>
+      <div class="text-slate-500 text-xs">Nhập License Key do nhà cung cấp gửi để mở khoá phần mềm.</div>
+    </div>
+    <div id="licReason" class="text-xs text-red-600 text-center"></div>
+    <input id="licKey" class="inp w-full font-mono text-center uppercase tracking-wide" placeholder="TCRM-XXXXX-XXXXX-XXXXX-..." autocomplete="off" spellcheck="false"
+           onkeydown="if (event.key === 'Enter') activateLicense()">
+    <button id="licBtn" class="btn btn-p w-full py-2" onclick="activateLicense()">🔓 Kích hoạt</button>
+    <div class="border-t pt-3 text-xs text-slate-500 space-y-1">
+      <div>Mã máy (gửi cho nhà cung cấp nếu key cần khoá theo máy):</div>
+      <div class="flex gap-2 items-center">
+        <code id="licMachine" class="bg-slate-100 px-2 py-1 rounded font-mono text-slate-700 select-all"></code>
+        <button class="btn btn-s" onclick="copyMachineId()">📋 Copy</button>
+      </div>
+    </div>
+  </div>
+</div>
 <header class="bg-slate-900 text-white px-5 py-3 flex items-center gap-4 flex-wrap">
   <div class="font-bold text-lg">📡 Telegram CRM &amp; AI Support Copilot</div>
   <div class="flex items-center gap-2 text-xs"><span id="wsDot" class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></span><span id="wsText">Mất kết nối</span></div>
   <div class="ml-auto flex items-center gap-4">
     <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="tglWorker" class="w-4 h-4"> <span>Worker phân tích</span></label>
     <label class="flex items-center gap-2 cursor-pointer" title="Chỉ áp dụng cho nhóm đã bật 'Tự động (nội bộ)'"><input type="checkbox" id="tglAuto" class="w-4 h-4"> <span>Tự động gửi (nhóm nội bộ)</span></label>
+    <span id="licBadge" class="text-xs text-slate-300"></span>
     <button id="logoutBtn" class="btn btn-s hidden" onclick="logout()">🚪 Đăng xuất</button>
   </div>
 </header>
@@ -97,7 +120,7 @@
       <div class="text-xs text-slate-500 mb-1">Import file .session (Telethon)</div>
       <input type="file" id="sessFiles" multiple accept=".session" class="text-xs">
     </div>
-    <select id="importProxy" class="inp proxy-select"><option value="">— Không proxy —</option></select>
+    <select id="importProxy" class="inp" title="Mỗi tài khoản dùng 1 proxy riêng"></select>
     <input id="importApiId" class="inp w-28" placeholder="API ID (tuỳ chọn)">
     <input id="importApiHash" class="inp w-48" placeholder="API Hash (tuỳ chọn)">
     <button class="btn btn-p" onclick="importSessions()">⬆ Import</button>
@@ -142,9 +165,14 @@
       <button class="btn btn-p" onclick="addProxyBulk()">＋ Thêm hàng loạt</button></div>
     </div>
   </div>
+  <div class="bg-white rounded-lg shadow p-3 mb-3 flex flex-wrap gap-3 items-center">
+    <span class="text-sm">🔗 <b>Mỗi tài khoản = 1 proxy riêng</b> — một proxy không dùng chung cho nhiều tài khoản.</span>
+    <span id="pxSummary" class="text-xs text-slate-500"></span>
+    <button class="btn btn-p ml-auto" onclick="autoAssignProxies()">🔗 Tự gán proxy trống cho tài khoản</button>
+  </div>
   <div class="bg-white rounded-lg shadow overflow-auto">
     <table class="tbl w-full text-xs"><thead><tr class="text-left">
-      <th>ID</th><th>Tên</th><th>Loại</th><th>Host:Port</th><th>Auth</th><th>Số TK dùng</th><th>Kiểm tra gần nhất</th><th></th>
+      <th>ID</th><th>Tên</th><th>Loại</th><th>Host:Port</th><th>Auth</th><th>Tài khoản đang dùng</th><th>Kiểm tra gần nhất</th><th></th>
     </tr></thead><tbody id="pxRows"></tbody></table>
   </div>
 </section>
@@ -263,6 +291,28 @@
         <label class="col-span-2">Emoji AI được chọn (phân tách bằng dấu phẩy)<input data-key="ENGAGE_REACTION_EMOJIS" class="inp w-full" placeholder="👍,❤️,🔥,👏"></label>
       </div>
       <div class="text-xs text-slate-500">AI chọn tin + emoji phù hợp; hệ thống chỉ thả với xác suất trên (khuyến nghị 30–50%) để tự nhiên. Có thể bật/tắt riêng từng nhóm trong "Cấu hình AI riêng".</div>
+      <b class="text-base block pt-2">🛡 Tự ngắt khi bị giới hạn (Circuit Breaker)</b>
+      <div class="grid grid-cols-3 gap-3">
+        <label>Số lần FloodWait<input data-key="RATE_LIMIT_STRIKES" type="number" min="1" class="inp w-full"></label>
+        <label>Trong (phút)<input data-key="RATE_LIMIT_WINDOW_MINUTES" type="number" min="1" class="inp w-full"></label>
+        <label>Ngắt tài khoản (giờ)<input data-key="RATE_LIMIT_PAUSE_HOURS" type="number" min="1" class="inp w-full"></label>
+      </div>
+      <label class="flex items-center gap-2"><input type="checkbox" data-key="SPAMBOT_AUTO_PAUSE" data-bool="1"> @SpamBot báo LIMITED → tự ngắt tài khoản (PAUSED)</label>
+      <label class="flex items-center gap-2"><input type="checkbox" data-key="HEALTH_CHECK_SPAMBOT" data-bool="1"> Kiểm tra sức khỏe định kỳ hỏi kèm @SpamBot</label>
+      <div class="text-xs text-slate-500">PeerFlood hoặc đủ số lần FloodWait trong cửa sổ thời gian → tài khoản chuyển PAUSED, dừng mọi tác vụ, ngắt kết nối và báo Bot quản trị. Hết thời gian ngắt sẽ tự chạy lại.</div>
+      <b class="text-base block pt-2">🔄 Đồng bộ quyền nhóm &amp; kết nối lại</b>
+      <div class="grid grid-cols-2 gap-3">
+        <label>Đọc lại quyền nhóm sau (phút, 0=tắt)<input data-key="PERMISSION_SYNC_MINUTES" type="number" min="0" class="inp w-full"></label>
+        <label>Thử kết nối lại sau (giây, lùi dần)<input data-key="RECONNECT_DELAYS" class="inp w-full" placeholder="10,30,60"></label>
+      </div>
+      <div class="text-xs text-slate-500">Tự phát hiện admin nhóm bật Slow Mode, khoá gửi tin hoặc tắt gửi link. Nhóm bị khoá hoàn toàn sẽ tạm dừng và tự mở lại khi quyền được khôi phục.</div>
+      <b class="text-base block pt-2">🧹 Dọn dẹp dữ liệu cũ</b>
+      <div class="grid grid-cols-2 gap-3">
+        <label>Xoá bản nháp hết hạn/bỏ qua/lỗi sau (ngày, 0=giữ)<input data-key="DRAFT_PURGE_DAYS" type="number" min="0" class="inp w-full"></label>
+        <label>Xoá nhật ký hoạt động sau (ngày, 0=giữ)<input data-key="LOG_RETENTION_DAYS" type="number" min="0" class="inp w-full"></label>
+      </div>
+      <div class="flex gap-2 items-center"><button class="btn btn-s" onclick="cleanupNow()">🧹 Dọn dẹp ngay</button>
+        <span class="text-xs text-slate-500">Bản nháp chờ duyệt quá "Bản nháp hết hạn sau (giờ)" tự chuyển EXPIRED.</span></div>
     </div>
     <div class="bg-white rounded-lg shadow p-4 space-y-3">
       <b class="text-base">🧠 AI Copilot</b>
@@ -273,6 +323,9 @@
       <label class="block">Chủ đề bỏ qua — Blacklist<textarea data-key="TOPIC_BLACKLIST" class="inp w-full h-24" placeholder="VD: chính trị, tranh cãi, đối thủ, crypto"></textarea></label>
       <label class="block">Chặn người dùng — bỏ qua tin của họ (username hoặc ID, mỗi dòng/dấu phẩy)<textarea data-key="USER_BLACKLIST" class="inp w-full h-20" placeholder="VD: spammer_user, 123456789"></textarea></label>
       <div class="text-xs text-slate-500">Quy tắc cứng luôn áp dụng: không chèn link/quảng cáo, không trả lời tin của chính mình, ngôn ngữ tự khớp theo nhóm, JSON đúng schema.</div>
+      <b class="text-base block pt-2">🔑 Bản quyền (License)</b>
+      <div id="licInfo" class="text-xs"></div>
+      <div class="flex gap-2"><button class="btn btn-s" onclick="deactivateLicense()">♻ Gỡ key / nhập key khác</button></div>
       <b class="text-base block pt-2">🔒 Bảo mật Dashboard</b>
       <div id="secStatus" class="text-xs"></div>
       <div class="grid grid-cols-1 gap-2">
@@ -284,12 +337,26 @@
         <span class="text-xs text-slate-500 self-center">Đặt mật khẩu để không ai mở được Dashboard nếu thiếu nó.</span>
       </div>
       <b class="text-base block pt-2">💾 Sao lưu &amp; phục hồi</b>
-      <div class="text-xs text-slate-500">Tải về 1 file zip gồm database + toàn bộ file .session để cất giữ an toàn.</div>
+      <label class="flex items-center gap-2"><input type="checkbox" data-key="AUTO_BACKUP_ENABLED" data-bool="1"> Tự động sao lưu định kỳ vào thư mục <code>backups/</code></label>
+      <div class="grid grid-cols-2 gap-3">
+        <label>Chu kỳ sao lưu (giờ)<input data-key="AUTO_BACKUP_HOURS" type="number" min="1" class="inp w-full"></label>
+        <label>Giữ lại số bản gần nhất<input data-key="BACKUP_KEEP" type="number" min="1" class="inp w-full"></label>
+      </div>
+      <div class="text-xs text-slate-500">Mỗi bản gồm database + toàn bộ file .session + ảnh đã tải lên, đặt tên <code>backup_YYYYMMDD_HHMM.zip</code>. Bản cũ hơn số lượng giữ lại sẽ tự bị xoá.</div>
       <div class="flex gap-2 items-center flex-wrap">
+        <button class="btn btn-p" onclick="runBackupNow()">💾 Sao lưu ngay</button>
         <button class="btn btn-s" onclick="downloadBackup()">⬇ Tải bản sao lưu</button>
         <label class="btn btn-s cursor-pointer">⬆ Phục hồi từ zip<input type="file" id="restoreFile" accept=".zip" class="hidden" onchange="restoreBackup(this)"></label>
       </div>
       <div class="text-xs text-amber-600">⚠ Phục hồi sẽ GHI ĐÈ dữ liệu hiện tại. Nên tải bản sao lưu trước khi phục hồi.</div>
+      <div id="backupList" class="text-xs space-y-1"></div>
+      <b class="text-base block pt-2">📊 Báo cáo cuối ngày</b>
+      <label class="flex items-center gap-2"><input type="checkbox" data-key="DAILY_REPORT_ENABLED" data-bool="1"> Gửi báo cáo tổng kết hằng ngày qua Bot quản trị</label>
+      <label class="block">Giờ gửi (HH:MM)<input data-key="DAILY_REPORT_TIME" class="inp w-28" placeholder="23:00"></label>
+      <div class="flex gap-2 flex-wrap">
+        <button class="btn btn-s" onclick="previewReport()">👁 Xem trước</button>
+        <button class="btn btn-s" onclick="sendReportNow()">📨 Gửi ngay</button>
+      </div>
     </div>
   </div>
   <button class="btn btn-p mt-3" onclick="saveSettings()">💾 Lưu cài đặt</button>
@@ -327,6 +394,7 @@ async function api(method, url, body, isForm=false) {
   const res = await fetch(url, opt);
   let data = null;
   try { data = await res.json(); } catch (e) { data = null; }
+  if (res.status === 402) { showLicenseLock(data && data.detail ? String(data.detail).replace('LICENSE_REQUIRED: ', '') : ''); }
   if (!res.ok) {
     let msg = data && data.detail ? data.detail : res.statusText;
     if (Array.isArray(msg)) msg = msg.map(d => (d.loc||[]).join('.') + ': ' + d.msg).join('; ');
@@ -346,7 +414,8 @@ const STATUS_COLORS = {
   PENDING:'bg-amber-100 text-amber-800', APPROVED:'bg-blue-100 text-blue-700', SENDING:'bg-indigo-100 text-indigo-700',
   SENT:'bg-green-100 text-green-700', REJECTED:'bg-slate-200 text-slate-600', FAILED:'bg-red-100 text-red-700', EXPIRED:'bg-slate-200 text-slate-500',
   SKIP:'bg-slate-200 text-slate-600', DRAFT_PENDING:'bg-amber-100 text-amber-800', AUTO_APPROVED:'bg-blue-100 text-blue-700',
-  WAIT_MORE:'bg-slate-100 text-slate-500', INFO:'bg-sky-100 text-sky-700', WARNING:'bg-amber-100 text-amber-800',
+  WAIT_MORE:'bg-slate-100 text-slate-500', PAUSED:'bg-orange-100 text-orange-700', LOCKED:'bg-red-100 text-red-700',
+  GROUP_LOCKED:'bg-red-100 text-red-700', LOST:'bg-amber-100 text-amber-800', RETRY:'bg-amber-100 text-amber-800', INFO:'bg-sky-100 text-sky-700', WARNING:'bg-amber-100 text-amber-800',
 };
 const sBadge = (s) => badge(s || '-', STATUS_COLORS[s] || (/ERROR|FORBIDDEN|DEAD|BANNED|FLOOD/.test(s||'') ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-600'));
 const isPaused = (until) => until && until > new Date(Date.now() - new Date().getTimezoneOffset()*60000).toISOString().replace('T',' ').slice(0,19);
@@ -373,6 +442,7 @@ function connectWS() {
 const debounced = {};
 function debounce(key, fn, ms=600) { clearTimeout(debounced[key]); debounced[key] = setTimeout(fn, ms); }
 function handleEvent(type, data) {
+  if (type === 'license' && data && !data.active) { showLicenseLock(data.reason); return; }
   if (type === 'log') {
     prependLog('#liveLogs', data, false, 50);
     if (CURRENT_TAB === 'logs') prependLog('#logRows', data, true, 1000);
@@ -492,6 +562,31 @@ async function rejectAll() {
 }
 
 /* ---------------- backup & restore ---------------- */
+async function loadBackups() {
+  const r = await act(() => api('GET', '/api/backups'));
+  if (!r) return;
+  $('#backupList').innerHTML = (r.last_auto ? `<div class="text-slate-500">Lần sao lưu tự động gần nhất: ${esc(r.last_auto)}</div>` : '')
+    + (r.items.length ? r.items.map(b => `<div class="flex justify-between gap-2 border-b py-1"><span>📦 ${esc(b.name)} <span class="text-slate-400">(${(b.size / 1024).toFixed(0)} KB · ${esc(b.created_at)})</span></span><a class="text-blue-600" href="/api/backups/${encodeURIComponent(b.name)}">Tải</a></div>`).join('')
+      : '<div class="text-slate-400">Chưa có bản sao lưu nào trong backups/</div>');
+}
+async function runBackupNow() {
+  toast('Đang sao lưu...', 'info');
+  const r = await act(() => api('POST', '/api/backups/run'));
+  if (r) { toast(`Đã sao lưu ${r.name} (${r.sessions} session)` + (r.removed.length ? `, xoá ${r.removed.length} bản cũ` : ''), 'ok'); loadBackups(); }
+}
+async function cleanupNow() {
+  const r = await act(() => api('POST', '/api/maintenance/cleanup'));
+  if (r) toast(`Đã dọn: ${r.drafts || 0} bản nháp cũ, ${r.logs || 0} dòng nhật ký`, 'ok');
+}
+async function previewReport() {
+  const r = await act(() => api('GET', '/api/report/daily'));
+  if (r) openModal(`<b class="text-base">📊 Xem trước báo cáo hôm nay</b>
+    <div class="text-sm whitespace-pre-wrap mt-2 bg-slate-50 rounded p-3">${r.text}</div>
+    <div class="flex justify-end gap-2 mt-3"><button class="btn btn-s" onclick="closeModal()">Đóng</button><button class="btn btn-p" onclick="sendReportNow()">📨 Gửi ngay</button></div>`);
+}
+async function sendReportNow() {
+  if (await act(() => api('POST', '/api/report/daily/send'), 'Đã gửi báo cáo qua Bot quản trị')) closeModal();
+}
 function downloadBackup() { window.open('/api/backup', '_blank'); toast('Đang tạo bản sao lưu...', 'info'); }
 async function restoreBackup(input) {
   const f = input.files[0];
@@ -512,12 +607,36 @@ async function loadProxies() {
   PROXIES = rows; fillProxySelects();
   $('#pxRows').innerHTML = rows.map(p => `<tr>
     <td>${p.id}</td><td>${esc(p.name)}</td><td>${esc(p.proxy_type.toUpperCase())}</td><td class="font-mono">${esc(p.host)}:${p.port}</td>
-    <td>${p.username ? esc(p.username) + ' / ••••' : '—'}</td><td>${p.account_count}</td>
+    <td>${p.username ? esc(p.username) + ' / ••••' : '—'}</td>
+    <td>${p.account_id ? `#${p.account_id} ${esc(p.account_label || '')}` + (p.account_count > 1 ? ` <span class="text-red-600 font-medium">⚠ dùng chung ${p.account_count} TK</span>` : '') : '<span class="text-green-700">Trống</span>'}</td>
     <td>${p.last_status ? `<span class="${p.last_status.startsWith('OK') ? 'text-green-700' : 'text-red-600'}">${esc(p.last_status)}</span><div class="text-[11px] text-slate-500">${esc(p.last_checked)}</div>` : '—'}</td>
     <td class="whitespace-nowrap"><button class="btn btn-s btn-xs" onclick="testProxy(${p.id}, this)">Test</button> <button class="btn btn-r btn-xs" onclick="deleteProxy(${p.id})">Xoá</button></td></tr>`).join('') || '<tr><td colspan="8" class="text-center text-slate-500 p-4">Chưa có proxy</td></tr>';
 }
+// Proxy chưa gán cho tài khoản nào (mỗi tài khoản 1 proxy riêng).
+function freeProxies() { return PROXIES.filter(p => !p.account_id); }
+function proxyOptions(currentId, noneLabel) {
+  const list = PROXIES.filter(p => !p.account_id || p.id === currentId);
+  return `<option value="">${noneLabel}</option>` + list.map(p => `<option value="${p.id}" ${p.id === currentId ? 'selected' : ''}>${esc(p.name)} (${p.proxy_type})${p.id === currentId ? '' : ' · trống'}</option>`).join('');
+}
 function fillProxySelects() {
-  $$('.proxy-select').forEach(sel => { const v = sel.value; sel.innerHTML = '<option value="">— Không proxy —</option>' + PROXIES.map(p => `<option value="${p.id}">${esc(p.name)} (${p.proxy_type})</option>`).join(''); sel.value = v; });
+  const free = freeProxies();
+  const sel = $('#importProxy');
+  if (sel) {
+    const v = sel.value;
+    sel.innerHTML = `<option value="auto">🔗 Tự gán proxy trống (mỗi TK 1 proxy · còn ${free.length})</option>`
+      + '<option value="">— Không proxy —</option>'
+      + free.map(p => `<option value="${p.id}">${esc(p.name)} (${p.proxy_type}) · chỉ 1 file</option>`).join('');
+    sel.value = (v && [...sel.options].some(o => o.value === v)) ? v : (free.length ? 'auto' : '');
+  }
+  const used = PROXIES.filter(p => p.account_id).length, shared = PROXIES.filter(p => p.account_count > 1).length;
+  if ($('#pxSummary')) $('#pxSummary').innerHTML = `${PROXIES.length} proxy · ${used} đang gán · <b class="text-green-700">${PROXIES.length - used} trống</b>`
+    + (shared ? ` · <b class="text-red-600">${shared} proxy đang dùng chung</b> (bấm Tự gán để tách)` : '');
+}
+async function autoAssignProxies() {
+  const r = await act(() => api('POST', '/api/proxies/auto-assign'));
+  if (!r) return;
+  toast(`Đã gán ${r.assigned} proxy riêng` + (r.missing ? ` · còn ${r.missing} tài khoản thiếu proxy (cần thêm proxy)` : ''), r.missing ? 'warn' : 'ok');
+  loadProxies(); if (CURRENT_TAB === 'accounts') loadAccounts();
 }
 async function addProxy() {
   const body = {name: $('#pxName').value, proxy_type: $('#pxType').value, host: $('#pxHost').value, port: parseInt($('#pxPort').value || '0'), username: $('#pxUser').value || null, password: $('#pxPass').value || null};
@@ -539,7 +658,7 @@ async function loadAccounts() {
   ACCOUNTS = accs; fillAccountSelects();
   const checked = new Set(selectedAccountIds());
   $('#accRows').innerHTML = accs.map(a => {
-    const pxOpts = '<option value="">— Trực tiếp —</option>' + PROXIES.map(p => `<option value="${p.id}" ${p.id === a.proxy_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+    const pxOpts = proxyOptions(a.proxy_id, '— Trực tiếp (không proxy) —');
     const name = [a.first_name, a.last_name].filter(Boolean).join(' ');
     return `<tr>
       <td><input type="checkbox" class="acc-cb" value="${a.id}" ${checked.has(a.id) ? 'checked' : ''}></td>
@@ -567,7 +686,7 @@ function fillAccountSelects() {
 }
 $('#accAll').addEventListener('change', e => $$('.acc-cb').forEach(cb => cb.checked = e.target.checked));
 const selectedAccountIds = () => $$('.acc-cb:checked').map(cb => parseInt(cb.value));
-async function setAccountProxy(id, v) { await act(() => api('POST', `/api/accounts/${id}`, {set_proxy: true, proxy_id: v ? parseInt(v) : null}), 'Đã đổi proxy (sẽ kết nối lại)'); }
+async function setAccountProxy(id, v) { await act(() => api('POST', `/api/accounts/${id}`, {set_proxy: true, proxy_id: v ? parseInt(v) : null}), 'Đã đổi proxy (sẽ kết nối lại)'); loadAccounts(); }
 async function setAccountLimit(id, v) { await act(() => api('POST', `/api/accounts/${id}`, {daily_limit: v ? parseInt(v) : 0}), 'Đã cập nhật giới hạn'); }
 async function setAccountEnabled(id, v) { await act(() => api('POST', `/api/accounts/${id}`, {enabled: v}), v ? 'Đã bật' : 'Đã tắt'); }
 async function resumeAccount(id) { const r = await act(() => api('POST', `/api/accounts/${id}/resume`)); if (r) toast(`Tài khoản #${id}: ${r.status}${r.error ? ' – ' + r.error : ''}`, r.status === 'LIVE' ? 'ok' : 'warn'); loadAccounts(); }
@@ -584,7 +703,8 @@ async function importSessions() {
   const r = await act(() => api('POST', '/api/accounts/import', fd, true));
   if (r) {
     const ok = r.results.filter(x => x.ok).length;
-    const errs = r.results.filter(x => !x.ok).map(x => `${x.file}: ${x.error}`);
+    const errs = r.results.filter(x => !x.ok).map(x => `${x.file}: ${x.error}`)
+      .concat(r.results.filter(x => x.ok && x.warning).map(x => `${x.file}: ${x.warning}`));
     toast(`Import ${ok}/${r.results.length} thành công` + (errs.length ? ' | ' + errs.slice(0, 3).join(' | ') : ''), errs.length ? 'warn' : 'ok');
     $('#sessFiles').value = ''; loadAccounts();
   }
@@ -598,7 +718,8 @@ function closeModal() { $('#modal').classList.add('hidden'); $('#modal').classLi
 let LOGIN_ID = null;
 function openLogin() {
   LOGIN_ID = null;
-  const pxOpts = '<option value="">— Không proxy —</option>' + PROXIES.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  const free = freeProxies();
+  const pxOpts = free.map(p => `<option value="${p.id}">${esc(p.name)} (${p.proxy_type})</option>`).join('') + '<option value="">— Không proxy —</option>';
   openModal(`<b class="text-base">Đăng nhập tài khoản mới</b>
     <div id="loginStep1" class="space-y-2 mt-3">
       <input id="lgPhone" class="inp w-full" placeholder="Số điện thoại (VD: +84901234567)">
@@ -738,6 +859,7 @@ async function loadSettings() {
   $('#secStatus').innerHTML = prot
     ? '<span class="text-green-700">🔒 Đang BẬT đăng nhập (đã đặt mật khẩu).</span>'
     : '<span class="text-amber-600">🔓 Chưa đặt mật khẩu — ai mở được localhost cũng điều khiển được. Nên đặt mật khẩu.</span>';
+  loadBackups();
 }
 async function setPassword() {
   const r = await act(() => api('POST', '/api/auth/set-password', {
@@ -867,13 +989,61 @@ async function saveGroupAI(id) {
   if (await act(() => api('PUT', `/api/groups/${id}/ai`, body), 'Đã lưu cấu hình AI của nhóm')) closeModal();
 }
 
+/* ---------------- license ---------------- */
+function showLicenseLock(reason) {
+  const L = window.LICENSE || {};
+  $('#licReason').textContent = reason || (L.key_id ? L.reason : '');
+  $('#licMachine').textContent = L.machine_id || '';
+  $('#licenseLock').classList.remove('hidden'); $('#licenseLock').classList.add('flex');
+  setTimeout(() => $('#licKey').focus(), 50);
+}
+async function activateLicense() {
+  const key = $('#licKey').value.trim();
+  if (!key) { $('#licReason').textContent = 'Vui lòng nhập License Key'; return; }
+  $('#licBtn').disabled = true; $('#licBtn').textContent = 'Đang kiểm tra...';
+  try {
+    const r = await api('POST', '/api/license/activate', {key});
+    $('#licReason').className = 'text-xs text-emerald-600 text-center';
+    $('#licReason').textContent = '✅ Kích hoạt thành công' + (r.expires ? ` — hạn dùng tới ${fmtLicDate(r.expires)}` : ' — vĩnh viễn');
+    setTimeout(() => location.reload(), 900);
+  } catch (e) {
+    $('#licReason').className = 'text-xs text-red-600 text-center';
+    $('#licReason').textContent = e.message;
+    $('#licBtn').disabled = false; $('#licBtn').textContent = '🔓 Kích hoạt';
+  }
+}
+function copyMachineId() {
+  const t = $('#licMachine').textContent;
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Đã copy Mã máy', 'ok'), () => toast(t, 'info'));
+}
+function fmtLicDate(iso) { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; }
+function renderLicenseInfo() {
+  const L = window.LICENSE || {};
+  if (!L.active) return;
+  const exp = L.expires ? `hết hạn <b>${fmtLicDate(L.expires)}</b> (còn ${L.days_left} ngày)` : '<b>vĩnh viễn</b>';
+  $('#licInfo').innerHTML = `✅ Đã kích hoạt · Mã key <code>${esc(L.key_id)}</code> · ${exp}` +
+    (L.machine_locked ? ' · khoá theo máy này' : '') + `<br>Mã máy: <code>${esc(L.machine_id)}</code>`;
+  const warn = L.expires && L.days_left <= 7;
+  $('#licBadge').innerHTML = L.expires ? `<span class="${warn ? 'text-amber-300 font-semibold' : ''}">🔑 còn ${L.days_left} ngày</span>` : '';
+  if (warn) toast(`License sắp hết hạn: còn ${L.days_left} ngày (${fmtLicDate(L.expires)}). Liên hệ nhà cung cấp để gia hạn.`, 'warn');
+}
+async function deactivateLicense() {
+  if (!confirm('Gỡ License Key khỏi máy này? Phần mềm sẽ bị khoá cho tới khi nhập key mới.')) return;
+  if (await act(() => api('POST', '/api/license/deactivate'))) location.reload();
+}
+
 /* ---------------- boot ---------------- */
+if (!(window.LICENSE && window.LICENSE.active)) {
+  showLicenseLock();
+} else {
+renderLicenseInfo();
 connectWS();
 checkAuth();
 loadStats(); loadLiveLogs(); loadCharts();
 act(() => api('GET', '/api/proxies')).then(p => { if (p) { PROXIES = p; fillProxySelects(); } });
 act(() => api('GET', '/api/accounts')).then(a => { if (a) { ACCOUNTS = a; fillAccountSelects(); } });
 setInterval(() => { if (CURRENT_TAB === 'dashboard') { loadStats(); loadCharts(); } }, 30000);
+}
 </script>
 {% endraw %}
 </body>

@@ -7,3 +7,14 @@ sessions/
 *.session
 *.session-journal
 .env
+backups/
+
+# License (khoa bi mat + danh sach key da cap) — KHONG commit
+core/_license_secret.py
+licenses_issued.csv
+
+# PyInstaller
+build/
+dist/
+tele-crm-copilot-*/
+tele-crm-copilot-*.zip

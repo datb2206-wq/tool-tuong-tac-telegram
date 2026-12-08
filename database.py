@@ -7,17 +7,25 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
 import aiosqlite
 
-BASE_DIR = Path(__file__).resolve().parent
+
+# Khi đóng gói bằng PyInstaller (.exe 1 file): mã nguồn/templates được giải nén vào thư mục tạm
+# sys._MEIPASS, còn dữ liệu (data/, sessions/, backups/) phải nằm cạnh file .exe để không bị mất.
+FROZEN = bool(getattr(sys, "frozen", False))
+BASE_DIR = (Path(sys.executable).resolve().parent if FROZEN
+            else Path(__file__).resolve().parent)          # thư mục dữ liệu gốc
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))  # templates/...
 # Cho phép đổi thư mục dữ liệu qua biến môi trường CRM_DATA_DIR (hữu ích khi test/di chuyển).
 DATA_DIR = Path(os.environ.get("CRM_DATA_DIR") or (BASE_DIR / "data")).resolve()
 SESSIONS_DIR = Path(os.environ.get("CRM_SESSIONS_DIR") or (BASE_DIR / "sessions")).resolve()
 UPLOADS_DIR = DATA_DIR / "uploads"
+BACKUPS_DIR = Path(os.environ.get("CRM_BACKUPS_DIR") or (BASE_DIR / "backups")).resolve()
 DB_PATH = DATA_DIR / "crm.db"
 
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
@@ -100,6 +108,33 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "ENGAGE_REACTION_RATE": "40",           # % số lượt quét được phép thả reaction (0–100)
     "ENGAGE_REACTION_DAILY_LIMIT": "30",    # tối đa reaction/ngày mỗi tài khoản (0 = không giới hạn)
     "ENGAGE_REACTION_EMOJIS": "👍,❤️,🔥,👏",  # danh sách emoji AI được chọn
+
+    # Circuit Breaker thông minh: tự ngắt tài khoản khi lặp lại lỗi giới hạn API
+    "RATE_LIMIT_STRIKES": "3",          # số lần FloodWait trong cửa sổ để ngắt hẳn (PAUSED)
+    "RATE_LIMIT_WINDOW_MINUTES": "60",
+    "RATE_LIMIT_PAUSE_HOURS": "24",     # thời gian ngắt tài khoản khi vượt ngưỡng / @SpamBot LIMITED
+    "SPAMBOT_AUTO_PAUSE": "1",          # @SpamBot báo LIMITED → tự ngắt tài khoản
+    "HEALTH_CHECK_SPAMBOT": "0",        # kiểm tra sức khỏe định kỳ có hỏi kèm @SpamBot
+    # Đồng bộ quyền nhóm (SlowMode / send_messages / embed_links)
+    "PERMISSION_SYNC_MINUTES": "60",    # quyền cũ hơn N phút → đọc lại trước lượt xử lý; 0 = tắt
+    # Sao lưu tự động
+    "AUTO_BACKUP_ENABLED": "1",
+    "AUTO_BACKUP_HOURS": "24",
+    "BACKUP_KEEP": "5",
+    "LAST_AUTO_BACKUP_AT": "",          # nội bộ
+    # Dọn dẹp dữ liệu cũ (ngày; 0 = giữ mãi)
+    "DRAFT_PURGE_DAYS": "30",           # xoá bản nháp EXPIRED/REJECTED/FAILED cũ
+    "LOG_RETENTION_DAYS": "60",         # xoá nhật ký hoạt động cũ
+    # Tự kết nối lại khi rớt mạng (giây, lùi dần)
+    "RECONNECT_DELAYS": "10,30,60",
+    # Báo cáo tổng kết cuối ngày qua Bot quản trị
+    "DAILY_REPORT_ENABLED": "0",
+    "DAILY_REPORT_TIME": "23:00",
+    "LAST_DAILY_REPORT_DATE": "",       # nội bộ
+    # --- License (nội bộ) ---
+    "LICENSE_KEY": "",                  # key đã kích hoạt (kiểm tra lại chữ ký/hạn mỗi lần dùng)
+    "LICENSE_ACTIVATED_AT": "",
+    "LICENSE_LAST_SEEN": "",            # ngày lớn nhất từng thấy — chống lùi đồng hồ để kéo dài hạn
 
     # Bảo mật Dashboard
     "DASHBOARD_PASSWORD_HASH": "",   # trống = không bắt đăng nhập (chế độ mở, chỉ localhost)

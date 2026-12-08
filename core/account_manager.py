@@ -16,7 +16,7 @@ import socks
 from telethon import TelegramClient, errors, functions
 
 from core.events import hub, log_activity
-from core.safety import DEAD_SESSION_ERRORS, CircuitBreaker
+from core.safety import DEAD_SESSION_ERRORS, CircuitBreaker, is_paused
 from database import FOREVER, SESSIONS_DIR, Database, now_str
 
 logger = logging.getLogger("crm.accounts")
@@ -110,6 +110,7 @@ class AccountManager:
         self._connect_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._op_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.pending_logins: dict[str, dict[str, Any]] = {}
+        self._reconnecting: set[int] = set()
 
     # ------------------------------------------------------------ utilities
     def lock(self, account_id: int) -> asyncio.Lock:
@@ -156,23 +157,61 @@ class AccountManager:
         await hub.broadcast("account", {"id": account_id})
 
     # ---------------------------------------------------------- connections
-    async def get_client(self, account_id: int) -> TelegramClient:
-        """Trả về client đã kết nối & đã đăng nhập cho tài khoản."""
+    async def _reconnect_delays(self) -> list[float]:
+        raw = await self.db.get_setting("RECONNECT_DELAYS", "10,30,60")
+        delays: list[float] = []
+        for part in re.split(r"[,;\s]+", raw or ""):
+            try:
+                if part.strip():
+                    delays.append(max(1.0, float(part)))
+            except ValueError:
+                continue
+        return delays[:8] or [10.0, 30.0, 60.0]
+
+    async def get_client(self, account_id: int, retry: bool = False) -> TelegramClient:
+        """Trả về client đã kết nối & đã đăng nhập cho tài khoản.
+
+        retry=True: khi lỗi mạng tạm thời (ConnectionError/TimeoutError/OSError — không phải tài khoản bị
+        khoá) sẽ thử kết nối lại theo backoff lùi dần (RECONNECT_DELAYS, mặc định 10s, 30s, 60s) và ghi log.
+        """
         async with self._connect_locks[account_id]:
             client = self.clients.get(account_id)
             if client is not None and client.is_connected():
                 return client
+            if client is not None:
+                # Client cũ đã rớt kết nối: dọn dẹp trước khi tạo lại để tránh rò rỉ socket.
+                self.clients.pop(account_id, None)
+                await self._safe_disconnect(client)
             row = await self.db.get_account(account_id)
             if not row:
                 raise AccountError(f"Không tìm thấy tài khoản #{account_id}")
             client = await self._build_client(
                 row["session_name"], int(row["api_id"]), row["api_hash"], row["proxy_id"]
             )
-            try:
-                await asyncio.wait_for(client.connect(), timeout=60)
-            except (OSError, ConnectionError, asyncio.TimeoutError) as exc:
-                await self._safe_disconnect(client)
-                raise AccountError(f"Không kết nối được Telegram (proxy/mạng): {exc!r}") from exc
+            delays = await self._reconnect_delays() if retry else []
+            attempt = 0
+            while True:
+                try:
+                    await asyncio.wait_for(client.connect(), timeout=60)
+                    if attempt:
+                        await log_activity(self.db, "RECONNECT", account_id=account_id, status="OK",
+                                           detail=f"Kết nối lại thành công sau {attempt} lần thử")
+                    break
+                except (OSError, ConnectionError, asyncio.TimeoutError) as exc:
+                    await self._safe_disconnect(client)
+                    if attempt >= len(delays):
+                        if attempt:
+                            await log_activity(self.db, "RECONNECT", level="ERROR", account_id=account_id,
+                                               status="FAILED",
+                                               detail=f"Bỏ cuộc sau {attempt} lần thử lại: {exc!r}"[:300])
+                        raise AccountError(f"Không kết nối được Telegram (proxy/mạng): {exc!r}") from exc
+                    wait = delays[attempt]
+                    attempt += 1
+                    await log_activity(self.db, "RECONNECT", level="WARNING", account_id=account_id,
+                                       status="RETRY",
+                                       detail=f"Mất kết nối ({type(exc).__name__}), thử lại lần "
+                                              f"{attempt}/{len(delays)} sau {int(wait)}s")
+                    await asyncio.sleep(wait)
             if not await client.is_user_authorized():
                 await self._safe_disconnect(client)
                 await self._set_status(
@@ -195,6 +234,28 @@ class AccountManager:
         if client is not None:
             await self._safe_disconnect(client)
 
+    def dropped_accounts(self) -> list[int]:
+        """Các tài khoản có client đã tạo nhưng đang rớt kết nối."""
+        return [acc_id for acc_id, c in list(self.clients.items())
+                if not c.is_connected() and acc_id not in self._reconnecting]
+
+    async def reconnect(self, account_id: int) -> bool:
+        """Kết nối lại một tài khoản bị rớt mạng (backoff lùi dần). True nếu thành công."""
+        if account_id in self._reconnecting:
+            return False
+        self._reconnecting.add(account_id)
+        try:
+            acc = await self.db.get_account(account_id)
+            if not acc or not acc.get("enabled") or acc.get("status") in ("DIE", "PAUSED"):
+                await self.disconnect(account_id)
+                return False
+            await self.get_client(account_id, retry=True)
+            return True
+        except AccountError:
+            return False
+        finally:
+            self._reconnecting.discard(account_id)
+
     async def disconnect_all(self) -> None:
         for account_id in list(self.clients):
             await self.disconnect(account_id)
@@ -208,9 +269,19 @@ class AccountManager:
         files: list[tuple[str, bytes]],
         api_id: Any = None,
         api_hash: Any = None,
-        proxy_id: int | None = None,
+        proxy_id: int | str | None = None,
     ) -> list[dict[str, Any]]:
+        """proxy_id: None = không proxy; số = gán đúng proxy đó (chỉ khi import 1 file);
+        "auto" = mỗi tài khoản tự nhận 1 proxy trống riêng (1 tài khoản ↔ 1 proxy)."""
         api_id_val, api_hash_val = await self.resolve_api_creds(api_id, api_hash)
+        auto_proxy = proxy_id == "auto"
+        if not auto_proxy and proxy_id is not None:
+            proxy_id = int(proxy_id)
+            if len(files) > 1:
+                raise AccountError("Mỗi proxy chỉ dùng cho 1 tài khoản: import nhiều file thì chọn "
+                                   "\"Tự gán proxy trống\" hoặc import từng file")
+            await self.ensure_proxy_free(proxy_id)
+        free_pool = await self.free_proxy_ids() if auto_proxy else []
         results: list[dict[str, Any]] = []
         created: list[int] = []
         for filename, content in files:
@@ -235,13 +306,17 @@ class AccountManager:
                 except AccountError:
                     path.unlink(missing_ok=True)
                     raise
+                acc_proxy = (free_pool.pop(0) if free_pool else None) if auto_proxy else proxy_id
                 account_id = await self.db.insert(
                     "INSERT INTO accounts(session_name, api_id, api_hash, proxy_id, status, created_at) "
                     "VALUES (?,?,?,?, 'NEW', ?)",
-                    (session_name, api_id_val, api_hash_val, proxy_id, now_str()),
+                    (session_name, api_id_val, api_hash_val, acc_proxy, now_str()),
                 )
                 created.append(account_id)
-                entry.update({"ok": True, "account_id": account_id, "session_name": session_name})
+                entry.update({"ok": True, "account_id": account_id, "session_name": session_name,
+                              "proxy_id": acc_proxy})
+                if auto_proxy and acc_proxy is None:
+                    entry["warning"] = "Hết proxy trống → tài khoản đang kết nối trực tiếp (thêm proxy rồi bấm Tự gán)"
             except AccountError as exc:
                 entry.update({"ok": False, "error": str(exc)})
             results.append(entry)
@@ -270,6 +345,8 @@ class AccountManager:
         await self._cleanup_pending()
         phone = normalize_phone(phone)
         api_id_val, api_hash_val = await self.resolve_api_creds(api_id, api_hash)
+        if proxy_id:
+            await self.ensure_proxy_free(int(proxy_id))
         session_name = sanitize_name("acc_" + phone.lstrip("+"))
         existing = await self.db.fetchone("SELECT id, status FROM accounts WHERE session_name=?", (session_name,))
         if existing and existing["status"] == "LIVE":
@@ -387,10 +464,13 @@ class AccountManager:
             if me is None:
                 raise AccountError("Không lấy được thông tin tài khoản")
             full = await client(functions.users.GetFullUserRequest(me))
+            prev = await self.db.get_account(account_id)
+            # Tài khoản đang bị tự ngắt (PAUSED) giữ nguyên trạng thái tới khi hết hạn/được mở lại.
+            keep_paused = bool(prev and prev.get("status") == "PAUSED" and is_paused(prev.get("paused_until")))
             await self._set_status(
                 account_id,
-                status="LIVE",
-                status_detail="Kết nối OK",
+                status="PAUSED" if keep_paused else "LIVE",
+                status_detail=prev.get("status_detail") if keep_paused else "Kết nối OK",
                 tg_user_id=me.id,
                 phone=("+" + me.phone) if me.phone else None,
                 first_name=me.first_name,
@@ -401,7 +481,8 @@ class AccountManager:
             acc = await self.db.get_account(account_id)
             if acc and acc.get("pause_reason") == "Session chết":
                 await self.db.update_fields("accounts", account_id, {"paused_until": None, "pause_reason": None})
-            result.update({"status": "LIVE", "name": f"{me.first_name or ''} {me.last_name or ''}".strip()})
+            result.update({"status": "PAUSED" if keep_paused else "LIVE",
+                           "name": f"{me.first_name or ''} {me.last_name or ''}".strip()})
         except DEAD_SESSION_ERRORS as exc:
             await self.breaker.handle(exc, account_id=account_id, context="Kiểm tra Live/Die")
             result.update({"status": "DIE", "error": type(exc).__name__})
@@ -455,6 +536,11 @@ class AccountManager:
             await log_activity(self.db, "SPAMBOT_CHECK", account_id=account_id, status=spam_status,
                                detail=detail[:300])
             result.update({"spam_status": spam_status, "detail": detail})
+            if spam_status == "LIMITED" and await self.db.get_bool("SPAMBOT_AUTO_PAUSE", True):
+                until = await self.breaker.trip_account(
+                    account_id, "@SpamBot báo tài khoản đang bị hạn chế gửi tin (LIMITED)",
+                    context="Kiểm tra @SpamBot", spam_status="LIMITED")
+                result["paused_until"] = until
         except AccountError as exc:
             result.update({"spam_status": "ERROR", "error": str(exc)})
         except errors.RPCError as exc:
@@ -577,7 +663,58 @@ class AccountManager:
         return results
 
     # --------------------------------------------------------------- admin
+    # ------------------------------------------- proxy riêng cho từng tài khoản
+    async def ensure_proxy_free(self, proxy_id: int, exclude_account: int | None = None) -> None:
+        """Mỗi proxy chỉ được gán cho đúng 1 tài khoản."""
+        if not await self.db.get_proxy(proxy_id):
+            raise AccountError(f"Proxy #{proxy_id} không tồn tại")
+        owner = await self.db.fetchone(
+            "SELECT id, phone, session_name FROM accounts WHERE proxy_id=? AND id IS NOT ? LIMIT 1",
+            (proxy_id, exclude_account))
+        if owner:
+            raise AccountError(
+                f"Proxy #{proxy_id} đang được tài khoản #{owner['id']} "
+                f"({owner['phone'] or owner['session_name']}) sử dụng — mỗi proxy chỉ dùng cho 1 tài khoản")
+
+    async def free_proxy_ids(self) -> list[int]:
+        """Proxy chưa gán cho tài khoản nào: ưu tiên proxy đã test OK, rồi chưa test; bỏ proxy test lỗi."""
+        rows = await self.db.fetchall(
+            "SELECT id, last_status FROM proxies p WHERE NOT EXISTS "
+            "(SELECT 1 FROM accounts a WHERE a.proxy_id = p.id) ORDER BY id ASC")
+        ok = [r["id"] for r in rows if (r["last_status"] or "").startswith("OK")]
+        untested = [r["id"] for r in rows if not r["last_status"]]
+        return ok + untested
+
+    async def auto_assign_proxies(self) -> dict[str, Any]:
+        """Gán proxy trống cho tài khoản chưa có proxy hoặc đang DÙNG CHUNG proxy với tài khoản khác
+        (tài khoản có id nhỏ nhất giữ proxy cũ). Tài khoản Die được bỏ qua."""
+        shared = await self.db.fetchall(
+            "SELECT a.id FROM accounts a WHERE a.proxy_id IS NOT NULL AND EXISTS "
+            "(SELECT 1 FROM accounts b WHERE b.proxy_id = a.proxy_id AND b.id < a.id) AND a.status != 'DIE' "
+            "ORDER BY a.id")
+        no_proxy = await self.db.fetchall(
+            "SELECT id FROM accounts WHERE proxy_id IS NULL AND status != 'DIE' ORDER BY id")
+        targets = [r["id"] for r in shared] + [r["id"] for r in no_proxy]
+        pool = await self.free_proxy_ids()
+        assigned: list[dict[str, int]] = []
+        for acc_id in targets:
+            if not pool:
+                break
+            px = pool.pop(0)
+            await self.db.update_fields("accounts", acc_id, {"proxy_id": px})
+            await self.disconnect(acc_id)
+            assigned.append({"account_id": acc_id, "proxy_id": px})
+        missing = len(targets) - len(assigned)
+        await log_activity(
+            self.db, "PROXY_ASSIGN", level="WARNING" if missing else "INFO", status="DONE",
+            detail=f"Tự gán {len(assigned)} proxy riêng cho tài khoản"
+                   + (f"; còn {missing} tài khoản thiếu proxy (cần thêm proxy)" if missing else ""))
+        await hub.broadcast("account", {})
+        return {"assigned": len(assigned), "missing": missing, "details": assigned}
+
     async def set_proxy(self, account_id: int, proxy_id: int | None) -> None:
+        if proxy_id is not None:
+            await self.ensure_proxy_free(int(proxy_id), exclude_account=account_id)
         await self.db.update_fields("accounts", account_id, {"proxy_id": proxy_id})
         await self.disconnect(account_id)
         await hub.broadcast("account", {"id": account_id})

@@ -14,7 +14,7 @@ from telethon import errors, types, utils
 from core.account_manager import AccountError, AccountManager
 from core.ai_engine import AIDecision, AIEngine, AIError, ChatMessage, ReplyAction, parse_emojis
 from core.events import hub, log_activity
-from core.group_manager import GroupError, GroupManager
+from core.group_manager import GroupError, GroupManager, links_allowed_by_rights  # noqa: F401 (re-export)
 from core.safety import AdminNotifier, CircuitBreaker, account_ready, group_ready, is_paused
 from database import FOREVER, TIME_FMT, Database, now_str, shift_str, today_str
 
@@ -30,6 +30,8 @@ LEFT JOIN accounts a ON a.id = d.account_id
 """
 
 RETRYABLE_KINDS = {"FLOOD_WAIT", "SLOWMODE_WAIT"}
+# Lỗi mạng tạm thời (không phải tài khoản bị khoá) → kết nối lại theo backoff, không ngắt tài khoản.
+NETWORK_ERRORS: tuple[type[BaseException], ...] = (ConnectionError, OSError, asyncio.TimeoutError)
 
 
 def _parse_user_blacklist(raw: str | None) -> set[str]:
@@ -38,47 +40,6 @@ def _parse_user_blacklist(raw: str | None) -> set[str]:
         return set()
     import re
     return {p.strip().lstrip("@").lower() for p in re.split(r"[\n,;]+", raw) if p.strip()}
-
-
-def _rights_ban_active(rights: dict[str, Any] | None, flag: str, check_until: bool) -> bool:
-    """True nếu quyền `flag` đang bị cấm trong dict ChatBannedRights (đã lưu ở banned_rights_json)."""
-    if not rights or not rights.get(flag):
-        return False
-    if check_until and rights.get("until_date"):
-        try:
-            until = datetime.fromisoformat(str(rights["until_date"]))
-            if until.tzinfo is None:
-                until = until.replace(tzinfo=timezone.utc)
-            now = datetime.now(timezone.utc)
-            if until.year < 2037 and until <= now:
-                return False  # lệnh hạn chế riêng đã hết hạn
-        except ValueError:
-            pass
-    return True
-
-
-def links_allowed_by_rights(banned_rights_json: str | None) -> bool:
-    """Suy ra nhóm có cho tài khoản gửi link không, dựa trên ChatBannedRights đã lưu.
-
-    Bị chặn nếu quyền mặc định của nhóm hoặc hạn chế riêng của tài khoản cấm `embed_links`
-    (hoặc cấm gửi tin). Admin/creator luôn được phép. Chưa có dữ liệu quyền → coi như KHÔNG cho phép
-    (an toàn: thà trả lời thuần văn bản còn hơn bị xoá tin).
-    """
-    if not banned_rights_json:
-        return False
-    try:
-        rights = json.loads(banned_rights_json) or {}
-    except (TypeError, ValueError):
-        return False
-    if rights.get("is_admin"):
-        return True
-    if "default_banned_rights" not in rights:
-        return False  # chưa kiểm tra quyền nhóm lần nào
-    for key, check_until in (("default_banned_rights", False), ("my_banned_rights", True)):
-        r = rights.get(key) or {}
-        if any(_rights_ban_active(r, flag, check_until) for flag in ("embed_links", "send_messages", "view_messages")):
-            return False
-    return True
 
 
 def resolve_link_policy(group: dict[str, Any], global_url: str | None) -> tuple[bool, str | None, str]:
@@ -303,10 +264,20 @@ class Worker:
         last_seen = int(group.get("last_seen_msg_id") or 0)
 
         try:
-            client = await self.accounts.get_client(account_id)
+            client = await self.accounts.get_client(account_id, retry=True)
             # Tự động tham gia nhóm được phân công nếu tài khoản chưa là thành viên,
             # trước khi bắt đầu thu thập ngữ cảnh tin nhắn.
             entity = await self.groups.ensure_joined(client, group)
+            # Đồng bộ quyền nhóm (SlowMode / send_messages / embed_links) nếu dữ liệu quyền đã cũ.
+            if await self._permissions_stale(group):
+                synced = await self.groups.sync_permissions(client, entity, group, source="trước lượt quét")
+                group = await self.db.get_group(group_id) or group
+                if not synced["can_send"]:
+                    await log_activity(self.db, "ANALYZE", level="WARNING", account_id=account_id,
+                                       group_id=group_id, status="GROUP_LOCKED",
+                                       detail=f"Nhóm khoá gửi tin ({group.get('permission_note')}) → tạm dừng nhóm")
+                    await self._schedule_next(group_id)
+                    return {"status": "GROUP_LOCKED", "reason": group.get("permission_note")}
             raw_messages = await client.get_messages(entity, limit=n_messages)
             pinned_text: str | None = None
             try:
@@ -324,6 +295,10 @@ class Worker:
                                status="ERROR", detail=str(exc))
             await self._schedule_next(group_id)
             return {"status": "ERROR", "reason": str(exc)}
+        except NETWORK_ERRORS as exc:
+            await self._network_lost(account_id, group_id, "Đọc ngữ cảnh nhóm", exc)
+            await self._schedule_next(group_id)
+            return {"status": "NETWORK_ERROR", "reason": repr(exc)}
 
         blacklist = _parse_user_blacklist(await self.db.get_setting("USER_BLACKLIST"))
         messages: list[ChatMessage] = []
@@ -428,6 +403,23 @@ class Worker:
         if auto:
             self._wake_send.set()
         return {"status": "DRAFT", "draft_id": draft_id, "auto": auto}
+
+    async def _permissions_stale(self, group: dict[str, Any]) -> bool:
+        minutes = await self.db.get_int("PERMISSION_SYNC_MINUTES", 60)
+        if minutes <= 0:
+            return False
+        last = group.get("last_inspected_at")
+        if not last:
+            return True
+        cutoff = (datetime.now() - timedelta(minutes=minutes)).strftime(TIME_FMT)
+        return str(last) < cutoff
+
+    async def _network_lost(self, account_id: int, group_id: int | None, context: str, exc: BaseException) -> None:
+        """Rớt mạng giữa chừng: ghi log và kết nối lại nền theo backoff (không đổi trạng thái tài khoản)."""
+        await log_activity(self.db, "RECONNECT", level="WARNING", account_id=account_id, group_id=group_id,
+                           status="LOST", detail=f"{context}: mất kết nối ({type(exc).__name__}: {exc})"[:300])
+        await self.accounts.disconnect(account_id)
+        self._spawn(self.accounts.reconnect(account_id), name=f"reconnect-{account_id}")
 
     async def _engage_enabled(self, group: dict[str, Any]) -> bool:
         """Reaction tương tác: cấu hình nhóm (reactions_enabled 0/1) ghi đè cấu hình chung."""
@@ -596,7 +588,8 @@ class Worker:
                         "AND (paused_until IS NULL OR paused_until < ?)", (now_str(),))
                     ids = [r["id"] for r in rows]
                     if ids:
-                        results = await self.accounts.check_many(ids)
+                        results = await self.accounts.check_many(
+                            ids, spambot=await self.db.get_bool("HEALTH_CHECK_SPAMBOT"))
                         dead = [r for r in results if r.get("status") in ("DIE", "ERROR")]
                         if dead:
                             await log_activity(self.db, "HEALTH_CHECK", level="WARNING", status="ISSUES",
@@ -764,7 +757,7 @@ class Worker:
         group_id = int(group["id"])
         try:
             async with self.accounts.lock(account_id):
-                client = await self.accounts.get_client(account_id)
+                client = await self.accounts.get_client(account_id, retry=True)
                 entity = await self.groups.resolve_entity(client, group)
                 t_min = max(1.0, await self.db.get_float("TYPING_MIN_SECONDS", 3))
                 t_max = max(t_min, await self.db.get_float("TYPING_MAX_SECONDS", 8))
@@ -795,6 +788,11 @@ class Worker:
             return "FAILED"
         except (AccountError, GroupError) as exc:
             await self._fail(draft, str(exc))
+            return "FAILED"
+        except NETWORK_ERRORS as exc:
+            # Không chắc tin đã tới Telegram hay chưa → không tự gửi lại để tránh trùng.
+            await self._network_lost(account_id, group_id, f"Gửi bản nháp #{draft_id}", exc)
+            await self._fail(draft, f"Mất kết nối khi gửi ({type(exc).__name__}). Kiểm tra nhóm trước khi gửi lại.")
             return "FAILED"
         except Exception as exc:  # noqa: BLE001
             logger.exception("Lỗi gửi bản nháp %s", draft_id)

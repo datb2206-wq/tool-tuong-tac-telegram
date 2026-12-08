@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
 
 import httpx
 from telethon import errors
 
 from core.events import hub, log_activity
-from database import FOREVER, Database, now_str, shift_str
+from database import FOREVER, TIME_FMT, Database, now_str, shift_str
 
 logger = logging.getLogger("crm.safety")
 
@@ -219,6 +220,8 @@ class CircuitBreaker:
         self.db = db
         self.notifier = notifier
         self.on_account_dead: Callable[[int], Awaitable[None]] | None = None
+        # Gọi khi tài khoản bị ngắt hẳn (PAUSED) → ngắt kết nối client để bảo vệ phiên.
+        self.on_account_tripped: Callable[[int], Awaitable[None]] | None = None
 
     async def _labels(self, account_id: int | None, group_id: int | None) -> tuple[str, str]:
         acc = await self.db.get_account(account_id)
@@ -242,8 +245,52 @@ class CircuitBreaker:
         )
         await hub.broadcast("group", {"id": group_id})
 
+    async def recent_strikes(self, account_id: int, minutes: int) -> int:
+        """Số lần FloodWait/PeerFlood của tài khoản trong `minutes` phút gần nhất (theo nhật ký)."""
+        cutoff = (datetime.now() - timedelta(minutes=minutes)).strftime(TIME_FMT)
+        return int(await self.db.fetchval(
+            "SELECT COUNT(*) FROM activity_logs WHERE event='CIRCUIT_BREAKER' "
+            "AND status IN ('FLOOD_WAIT','PEER_FLOOD') AND account_id=? AND created_at >= ?",
+            (account_id, cutoff), 0))
+
+    async def trip_account(self, account_id: int, reason: str, *, context: str = "",
+                           spam_status: str | None = None) -> str:
+        """Ngắt hẳn tài khoản: status=PAUSED, dừng mọi tác vụ, ngắt kết nối và báo admin.
+
+        Tài khoản tự trở lại LIVE khi hết hạn tạm dừng (do tác vụ bảo trì xử lý) hoặc khi admin bấm "Mở lại".
+        """
+        hours = max(1, await self.db.get_int("RATE_LIMIT_PAUSE_HOURS", 24))
+        until = shift_str(hours * 3600)
+        extra: dict[str, Any] = {"status": "PAUSED", "status_detail": reason[:300]}
+        if spam_status:
+            extra["spam_status"] = spam_status
+        await self.pause_account(account_id, until, f"Tự ngắt: {reason}"[:300], **extra)
+        if self.on_account_tripped:
+            try:
+                await self.on_account_tripped(account_id)
+            except Exception:  # noqa: BLE001
+                logger.exception("Lỗi ngắt kết nối tài khoản bị tự ngắt")
+        await log_activity(self.db, "ACCOUNT_TRIPPED", level="ERROR", account_id=account_id, status="PAUSED",
+                           detail=f"{context + ': ' if context else ''}{reason} → tạm dừng {hours} giờ (tới {until})")
+        acc_label, _ = await self._labels(account_id, None)
+        _fire_and_forget(self.notifier.send(
+            "🛑 <b>Tự ngắt tài khoản (PAUSED)</b>\n"
+            f"<b>Tài khoản:</b> {html.escape(acc_label or str(account_id))}\n"
+            f"<b>Lý do:</b> {html.escape(reason)}\n"
+            f"<b>Ngữ cảnh:</b> {html.escape(context or '-')}\n"
+            f"<b>Tạm dừng tới:</b> {until} ({hours} giờ)\n"
+            "Mọi tác vụ đọc/gửi/reaction của tài khoản đã dừng. Kiểm tra @SpamBot rồi bấm "
+            "<i>Mở lại</i> trên Dashboard nếu muốn chạy lại sớm."
+        ))
+        await hub.broadcast("account", {"id": account_id})
+        return until
+
     async def resume_account(self, account_id: int) -> None:
-        await self.db.update_fields("accounts", account_id, {"paused_until": None, "pause_reason": None})
+        acc = await self.db.get_account(account_id)
+        fields: dict[str, Any] = {"paused_until": None, "pause_reason": None}
+        if acc and acc.get("status") == "PAUSED":
+            fields["status"] = "LIVE"  # check_live ngay sau đó sẽ xác nhận lại trạng thái thật
+        await self.db.update_fields("accounts", account_id, fields)
         await log_activity(self.db, "RESUME_ACCOUNT", account_id=account_id, status="RESUMED",
                            detail="Quản trị viên mở lại tài khoản")
         await hub.broadcast("account", {"id": account_id})
@@ -271,6 +318,7 @@ class CircuitBreaker:
         acc_label, grp_label = await self._labels(account_id, group_id)
         kind = "ERROR"
         notify = True
+        trip_reason_notified = False
         message = f"{type(exc).__name__}: {exc}"
 
         if isinstance(exc, errors.SlowModeWaitError):
@@ -283,15 +331,27 @@ class CircuitBreaker:
         elif isinstance(exc, errors.FloodWaitError):
             kind = "FLOOD_WAIT"
             wait = int(exc.seconds) + buffer
-            if account_id:
-                await self.pause_account(account_id, shift_str(wait), f"FloodWait {exc.seconds}s")
             message = f"FloodWait {exc.seconds}s → tạm dừng tài khoản {wait}s"
+            if account_id:
+                window = max(1, await self.db.get_int("RATE_LIMIT_WINDOW_MINUTES", 60))
+                limit = max(1, await self.db.get_int("RATE_LIMIT_STRIKES", 3))
+                strikes = await self.recent_strikes(account_id, window) + 1  # tính cả lần này
+                if strikes >= limit:
+                    trip_reason = f"{strikes} lần FloodWait trong {window} phút (gần nhất {exc.seconds}s)"
+                    until = await self.trip_account(account_id, trip_reason, context=context)
+                    message = f"FloodWait {exc.seconds}s — lần {strikes}/{limit} trong {window} phút → NGẮT tới {until}"
+                    trip_reason_notified = True
+                else:
+                    await self.pause_account(account_id, shift_str(wait), f"FloodWait {exc.seconds}s")
+                    message += f" (lần {strikes}/{limit} trong {window} phút)"
         elif isinstance(exc, errors.PeerFloodError):
             kind = "PEER_FLOOD"
+            message = "PeerFlood: tài khoản bị Telegram giới hạn spam → ngắt tài khoản"
             if account_id:
-                await self.pause_account(account_id, shift_str(24 * 3600), "PeerFlood (bị giới hạn spam)",
-                                         spam_status="LIMITED")
-            message = "PeerFlood: tài khoản bị Telegram giới hạn, tạm dừng 24 giờ"
+                until = await self.trip_account(account_id, "PeerFlood (Telegram giới hạn gửi tin)",
+                                                context=context, spam_status="LIMITED")
+                message += f" tới {until}"
+                trip_reason_notified = True
         elif isinstance(exc, errors.UserBannedInChannelError):
             kind = "BANNED_IN_CHANNEL"
             if account_id:
@@ -330,7 +390,7 @@ class CircuitBreaker:
             status=kind,
             detail=f"{context}: {message}" if context else message,
         )
-        if notify:
+        if notify and not trip_reason_notified:  # trip_account đã tự gửi cảnh báo chi tiết
             text = (
                 "⚠️ <b>Circuit Breaker</b>\n"
                 f"<b>Loại:</b> {html.escape(kind)}\n"

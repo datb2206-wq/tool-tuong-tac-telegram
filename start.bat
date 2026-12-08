@@ -42,10 +42,10 @@ if not errorlevel 1 (
   exit /b 0
 )
 
-rem --- Mo trinh duyet sau 4 giay roi chay server ---
+rem --- Chay server ---
 echo [START] Dang khoi dong server tren http://127.0.0.1:%PORT% ...
 echo         Dong cua so nay ^(hoac Ctrl+C^) de tat server.
-start "" cmd /c "timeout /t 4 >nul & start """" ""http://127.0.0.1:%PORT%"""
+rem (main.py tu mo trinh duyet sau 1.5 giay)
 set "CRM_PORT=%PORT%"
 ".venv\Scripts\python.exe" main.py
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import random
@@ -13,8 +14,8 @@ from telethon import TelegramClient, errors, functions, types, utils
 
 from core.account_manager import AccountError, AccountManager
 from core.events import hub, log_activity
-from core.safety import CircuitBreaker
-from database import Database, now_str, shift_str
+from core.safety import CircuitBreaker, _fire_and_forget
+from database import FOREVER, Database, now_str, shift_str
 
 logger = logging.getLogger("crm.groups")
 
@@ -72,6 +73,51 @@ def _blocks_text(rights: types.ChatBannedRights | None, check_until: bool) -> bo
         if until.year < 2037 and until <= datetime.now(timezone.utc):
             return False
     return True
+
+
+def _rights_ban_active(rights: dict[str, Any] | None, flag: str, check_until: bool) -> bool:
+    """True nếu quyền `flag` đang bị cấm trong dict ChatBannedRights (đã lưu ở banned_rights_json)."""
+    if not rights or not rights.get(flag):
+        return False
+    if check_until and rights.get("until_date"):
+        try:
+            until = datetime.fromisoformat(str(rights["until_date"]))
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=timezone.utc)
+            now = datetime.now(timezone.utc)
+            if until.year < 2037 and until <= now:
+                return False  # lệnh hạn chế riêng đã hết hạn
+        except ValueError:
+            pass
+    return True
+
+
+def links_allowed_by_rights(banned_rights_json: str | None) -> bool:
+    """Suy ra nhóm có cho tài khoản gửi link không, dựa trên ChatBannedRights đã lưu.
+
+    Bị chặn nếu quyền mặc định của nhóm hoặc hạn chế riêng của tài khoản cấm `embed_links`
+    (hoặc cấm gửi tin). Admin/creator luôn được phép. Chưa có dữ liệu quyền → coi như KHÔNG cho phép
+    (an toàn: thà trả lời thuần văn bản còn hơn bị xoá tin).
+    """
+    if not banned_rights_json:
+        return False
+    try:
+        rights = json.loads(banned_rights_json) or {}
+    except (TypeError, ValueError):
+        return False
+    if rights.get("is_admin"):
+        return True
+    if "default_banned_rights" not in rights:
+        return False  # chưa kiểm tra quyền nhóm lần nào
+    for key, check_until in (("default_banned_rights", False), ("my_banned_rights", True)):
+        r = rights.get(key) or {}
+        if any(_rights_ban_active(r, flag, check_until) for flag in ("embed_links", "send_messages", "view_messages")):
+            return False
+    return True
+
+
+# Lý do tạm dừng do đồng bộ quyền tự động gắn (để tự gỡ khi nhóm mở lại quyền).
+AUTO_PERM_PAUSE = "Nhóm khoá gửi tin (tự đồng bộ quyền)"
 
 
 GROUP_SELECT = """
@@ -419,7 +465,72 @@ class GroupManager:
         assert group is not None
         return group
 
-    async def inspect_group(self, group_id: int) -> dict[str, Any]:
+    async def sync_permissions(
+        self, client: TelegramClient, entity: Any, group: dict[str, Any], *, source: str = "auto"
+    ) -> dict[str, Any]:
+        """Đọc lại quyền nhóm (ChatBannedRights, Slow Mode), cập nhật SQLite và phát hiện thay đổi.
+
+        - SlowMode bật/đổi, khoá send_messages, tắt embed_links → cập nhật cờ trong bảng groups + ghi log.
+        - Nhóm khoá gửi tin hoàn toàn → tạm dừng (PAUSED) riêng nhóm này để không gửi request thừa.
+        - Nhóm mở lại quyền → tự gỡ tạm dừng do đồng bộ quyền đặt trước đó.
+        Ném RPCError để caller chuyển cho Circuit Breaker.
+        """
+        group_id = int(group["id"])
+        perms = await self.read_permissions(client, entity)
+        rights_json = json.dumps(perms["rights"], ensure_ascii=False, default=str)
+        known = bool(group.get("last_inspected_at"))  # đã từng đọc quyền → mới so sánh thay đổi
+        old_slow, new_slow = int(group.get("slowmode_seconds") or 0), int(perms["slowmode_seconds"] or 0)
+        old_send, new_send = bool(group.get("can_send_messages")), bool(perms["can_send_messages"])
+        old_links = links_allowed_by_rights(group.get("banned_rights_json"))
+        new_links = links_allowed_by_rights(rights_json)
+
+        changes: list[str] = []
+        if known:
+            if old_slow != new_slow:
+                changes.append(f"Slow Mode {old_slow}s → {new_slow}s" if new_slow else f"Tắt Slow Mode (trước {old_slow}s)")
+            if old_send != new_send:
+                changes.append("Mở lại quyền gửi tin" if new_send else f"Khoá gửi tin: {perms['permission_note']}")
+            if old_links != new_links and new_send:
+                changes.append("Cho phép gửi link (embed_links)" if new_links else "Tắt quyền gửi link (embed_links)")
+
+        fields: dict[str, Any] = {
+            "title": perms["title"] or group.get("title"),
+            "username": perms["username"],
+            "members_count": perms["members_count"],
+            "slowmode_seconds": new_slow,
+            "can_send_messages": int(new_send),
+            "permission_note": perms["permission_note"],
+            "banned_rights_json": rights_json,
+            "last_inspected_at": now_str(),
+        }
+        reason = str(group.get("pause_reason") or "")
+        if not new_send:
+            if group.get("paused_until") != FOREVER:
+                fields.update(paused_until=FOREVER, pause_reason=AUTO_PERM_PAUSE)
+        elif reason and (reason == AUTO_PERM_PAUSE or "Forbidden" in reason):
+            fields.update(paused_until=None, pause_reason=None)
+        await self.db.update_fields("groups", group_id, fields)
+
+        if changes:
+            locked = old_send and not new_send
+            await log_activity(
+                self.db, "PERMISSION_SYNC", level="WARNING" if locked or not new_links else "INFO",
+                account_id=group.get("account_id"), group_id=group_id,
+                status="LOCKED" if locked else ("CAN_SEND" if new_send else "READ_ONLY"),
+                detail=f"[{source}] " + "; ".join(changes)
+                       + (" → đã tạm dừng nhóm" if locked else ""),
+            )
+            if old_send != new_send:
+                title = html.escape(fields["title"] or group.get("chat_ref") or str(group_id))
+                _fire_and_forget(self.breaker.notifier.send(
+                    ("🔒" if locked else "🔓") + f" <b>Quyền nhóm thay đổi</b>: {title}\n"
+                    + html.escape("; ".join(changes))
+                    + ("\nĐã tạm dừng nhóm, hệ thống sẽ tự kiểm tra lại định kỳ." if locked else "")
+                ))
+        await hub.broadcast("group", {"id": group_id})
+        return {"perms": perms, "changes": changes, "can_send": new_send, "links_allowed": new_links}
+
+    async def inspect_group(self, group_id: int, source: str = "manual") -> dict[str, Any]:
         group = await self.db.get_group(group_id)
         if not group:
             raise GroupError("Nhóm không tồn tại")
@@ -428,34 +539,22 @@ class GroupManager:
         account_id = int(group["account_id"])
         try:
             async with self.accounts.lock(account_id):
-                client = await self.accounts.get_client(account_id)
+                client = await self.accounts.get_client(account_id, retry=(source != "manual"))
                 entity = await self.resolve_entity(client, group)
-                perms = await self.read_permissions(client, entity)
+                synced = await self.sync_permissions(client, entity, group, source=source)
         except errors.RPCError as exc:
             await self.breaker.handle(exc, account_id=account_id, group_id=group_id, context="Kiểm tra quyền nhóm")
             raise GroupError(f"Lỗi Telegram: {exc}") from exc
         except AccountError as exc:
             raise GroupError(str(exc)) from exc
 
-        fields: dict[str, Any] = {
-            "title": perms["title"] or group["title"],
-            "username": perms["username"],
-            "members_count": perms["members_count"],
-            "slowmode_seconds": perms["slowmode_seconds"],
-            "can_send_messages": perms["can_send_messages"],
-            "permission_note": perms["permission_note"],
-            "banned_rights_json": json.dumps(perms["rights"], ensure_ascii=False, default=str),
-            "last_inspected_at": now_str(),
-        }
-        if perms["can_send_messages"] and group.get("pause_reason") and "Forbidden" in str(group["pause_reason"]):
-            fields.update(paused_until=None, pause_reason=None)
-        await self.db.update_fields("groups", group_id, fields)
-        await log_activity(
-            self.db, "INSPECT_GROUP", account_id=account_id, group_id=group_id,
-            status="CAN_SEND" if perms["can_send_messages"] else "READ_ONLY",
-            detail=perms["permission_note"],
-        )
-        await hub.broadcast("group", {"id": group_id})
+        perms = synced["perms"]
+        if source == "manual":
+            await log_activity(
+                self.db, "INSPECT_GROUP", account_id=account_id, group_id=group_id,
+                status="CAN_SEND" if perms["can_send_messages"] else "READ_ONLY",
+                detail=perms["permission_note"],
+            )
         result = await self.get_group_full(group_id)
         assert result is not None
         return result

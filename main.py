@@ -1,6 +1,6 @@
 """Telegram Multi-Account CRM & AI Support Copilot — FastAPI + WebSocket + background runner.
 
-Chạy:  python main.py   →  mở http://127.0.0.1:8000
+Chạy:  python main.py   →  tự mở http://127.0.0.1:8000  (hoặc chạy TeleCRM-Copilot.exe sau khi build)
 """
 from __future__ import annotations
 
@@ -10,9 +10,13 @@ import io
 import logging
 import os
 import re
+import socket
 import sys
+import threading
 import uuid
+import webbrowser
 import zipfile
+from datetime import date, datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,24 +24,28 @@ from typing import Any, Optional
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from core.account_manager import AccountError, AccountManager
 from core.ai_engine import AIEngine
+from core import license as lic
 from core.auth import COOKIE_NAME, create_token, hash_password, verify_password, verify_token
 from core.events import LOG_SELECT, hub, log_activity
 from core.group_manager import GroupError, GroupManager
 from core.safety import AdminNotifier, CircuitBreaker
+from core.maintenance import Maintenance
 from core.worker import DRAFT_SELECT, Worker, links_allowed_by_rights, resolve_link_policy
 from database import (
-    BASE_DIR, DATA_DIR, DB_PATH, DEFAULT_SETTINGS, SESSIONS_DIR, UPLOADS_DIR,
-    db, now_str, today_str,
+    BASE_DIR, BACKUPS_DIR, DATA_DIR, DB_PATH, DEFAULT_SETTINGS, FROZEN, RESOURCE_DIR, SESSIONS_DIR,
+    UPLOADS_DIR, db, now_str, today_str,
 )
 
 # Khoá cài đặt nhạy cảm không cho ghi qua API cài đặt chung.
-SENSITIVE_SETTINGS = {"DASHBOARD_PASSWORD_HASH", "AUTH_SECRET"}
+SENSITIVE_SETTINGS = {"DASHBOARD_PASSWORD_HASH", "AUTH_SECRET", "LICENSE_KEY"}
+# Khoá nội bộ do hệ thống tự ghi (không cho sửa từ form cài đặt).
+INTERNAL_SETTINGS = {"LAST_AUTO_BACKUP_AT", "LAST_DAILY_REPORT_DATE", "LICENSE_ACTIVATED_AT", "LICENSE_LAST_SEEN"}
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -77,15 +85,27 @@ async def lifespan(app: FastAPI):
     state.breaker = CircuitBreaker(db, state.notifier)
     state.accounts = AccountManager(db, state.breaker)
     state.breaker.on_account_dead = state.accounts.disconnect
+    state.breaker.on_account_tripped = state.accounts.disconnect
     state.groups = GroupManager(db, state.accounts, state.breaker)
     state.ai = AIEngine(db)
     state.worker = Worker(db, state.accounts, state.groups, state.ai, state.breaker, state.notifier)
-    await state.worker.start()
-    await log_activity(db, "SYSTEM", status="STARTED", detail="Hệ thống khởi động")
+    state.maintenance = Maintenance(db, state.accounts, state.groups, state.notifier, state.worker)
+    state.engine_running = False
+    state.engine_lock = asyncio.Lock()
+    info = await license_info(force=True)
+    if info.valid:
+        await start_engine()
+        await log_activity(db, "SYSTEM", status="STARTED", detail="Hệ thống khởi động")
+    else:
+        logger.warning("Chưa kích hoạt License (%s) — worker tạm dừng tới khi nhập key", info.reason)
+        await log_activity(db, "LICENSE", level="WARNING", status="LOCKED", detail=info.reason)
+    watchdog = asyncio.create_task(_license_watchdog(), name="license-watchdog")
     try:
         yield
     finally:
-        await state.worker.stop()
+        watchdog.cancel()
+        await asyncio.gather(watchdog, return_exceptions=True)
+        await stop_engine()
         for task in list(_bg_tasks):
             task.cancel()
         await asyncio.gather(*_bg_tasks, return_exceptions=True)
@@ -95,7 +115,113 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Telegram CRM & AI Support Copilot", lifespan=lifespan)
-templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+templates = Jinja2Templates(directory=str(RESOURCE_DIR / "templates"))
+
+
+# ------------------------------------------------------------------ license
+LICENSE_PUBLIC_PATHS = {"/", "/api/license/status", "/api/license/activate", "/favicon.ico"}
+_license_cache: dict[str, Any] = {"info": None, "at": 0.0}
+
+
+async def license_info(force: bool = False) -> lic.LicenseInfo:
+    """Kiểm tra lại key đã lưu (chữ ký, hạn, máy). Cache 30 giây để không đọc DB mỗi request."""
+    loop_now = asyncio.get_running_loop().time()
+    cached = _license_cache["info"]
+    if not force and cached is not None and loop_now - _license_cache["at"] < 30:
+        return cached
+    key = (await db.get_setting("LICENSE_KEY")).strip()
+    # Chống lùi đồng hồ hệ thống để kéo dài hạn: dùng ngày lớn nhất từng ghi nhận.
+    today = date.today()
+    last_seen_s = (await db.get_setting("LICENSE_LAST_SEEN")).strip()
+    try:
+        last_seen = datetime.strptime(last_seen_s, "%Y-%m-%d").date() if last_seen_s else None
+    except ValueError:
+        last_seen = None
+    effective = max(today, last_seen) if last_seen else today
+    if key and (last_seen is None or today > last_seen):
+        await db.set_settings({"LICENSE_LAST_SEEN": today.isoformat()})
+    info = lic.verify_key(key, today=effective) if key else lic.LicenseInfo(False, "Chưa kích hoạt License Key")
+    _license_cache.update(info=info, at=loop_now)
+    return info
+
+
+async def start_engine() -> None:
+    async with state.engine_lock:
+        if state.engine_running:
+            return
+        await state.worker.start()
+        await state.maintenance.start()
+        state.engine_running = True
+
+
+async def stop_engine() -> None:
+    async with state.engine_lock:
+        if not state.engine_running:
+            return
+        await state.maintenance.stop()
+        await state.worker.stop()
+        state.engine_running = False
+
+
+async def _license_watchdog() -> None:
+    """Định kỳ kiểm tra lại license: hết hạn khi đang chạy → dừng worker."""
+    while True:
+        await asyncio.sleep(600)
+        try:
+            info = await license_info(force=True)
+            if not info.valid and state.engine_running:
+                await stop_engine()
+                await state.accounts.disconnect_all()
+                await log_activity(db, "LICENSE", level="WARNING", status="LOCKED",
+                                   detail=f"Dừng hệ thống: {info.reason}")
+                await hub.broadcast("license", {"active": False, "reason": info.reason})
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.exception("License watchdog lỗi")
+
+
+def _license_payload(info: lic.LicenseInfo) -> dict[str, Any]:
+    return {"active": info.valid, **info.to_dict(), "machine_id": lic.machine_id(),
+            "configured": lic.has_secret()}
+
+
+@app.get("/api/license/status")
+async def license_status() -> dict[str, Any]:
+    return _license_payload(await license_info(force=True))
+
+
+@app.post("/api/license/activate")
+async def license_activate(payload: dict[str, Any]) -> dict[str, Any]:
+    key = str(payload.get("key") or "").strip()
+    info = lic.verify_key(key)
+    if not info.valid:
+        await log_activity(db, "LICENSE", level="WARNING", status="INVALID",
+                           detail=f"Kích hoạt thất bại: {info.reason}")
+        raise HTTPException(400, info.reason)
+    await db.set_settings({
+        "LICENSE_KEY": key.upper(),
+        "LICENSE_ACTIVATED_AT": now_str(),
+        "LICENSE_LAST_SEEN": date.today().isoformat(),
+    })
+    info = await license_info(force=True)
+    if not info.valid:  # VD: đồng hồ máy bị lùi so với lần chạy trước
+        raise HTTPException(400, info.reason)
+    await start_engine()
+    expiry = f"hết hạn {info.expires:%d/%m/%Y}" if info.expires else "vĩnh viễn"
+    await log_activity(db, "LICENSE", status="ACTIVATED", detail=f"Kích hoạt key #{info.key_id} ({expiry})")
+    return _license_payload(info)
+
+
+@app.post("/api/license/deactivate")
+async def license_deactivate() -> dict[str, Any]:
+    """Gỡ key khỏi máy này (để nhập key khác). Yêu cầu đã kích hoạt + đăng nhập."""
+    await db.set_settings({"LICENSE_KEY": "", "LICENSE_ACTIVATED_AT": ""})
+    await stop_engine()
+    await state.accounts.disconnect_all()
+    info = await license_info(force=True)
+    await log_activity(db, "LICENSE", status="DEACTIVATED", detail="Đã gỡ License Key khỏi máy")
+    return _license_payload(info)
 
 # ------------------------------------------------------------------ auth
 PUBLIC_PATHS = {"/login", "/api/auth/login", "/api/auth/status"}
@@ -114,7 +240,18 @@ async def _is_authenticated(request_or_ws: Any) -> tuple[bool, bool]:
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
-    if path in PUBLIC_PATHS or path == "/favicon.ico":
+    if path == "/favicon.ico":
+        return await call_next(request)
+    info = await license_info()
+    if not info.valid:
+        if path in LICENSE_PUBLIC_PATHS:
+            return await call_next(request)  # "/" hiển thị màn hình khoá License
+        if path.startswith("/api/"):
+            return JSONResponse(status_code=402, content={"detail": f"LICENSE_REQUIRED: {info.reason}"})
+        return RedirectResponse("/", status_code=302)
+    if path in PUBLIC_PATHS:
+        return await call_next(request)
+    if path == "/" and not (await _is_authenticated(request))[0]:
         return await call_next(request)
     required, authed = await _is_authenticated(request)
     if required and not authed:
@@ -252,11 +389,22 @@ class DraftApprovePayload(BaseModel):
 # --------------------------------------------------------------------- pages
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse(request, "index.html", {"app_title": "Telegram CRM & AI Copilot"})
+    info = await license_info()
+    if info.valid:  # đã kích hoạt: vẫn tôn trọng mật khẩu Dashboard
+        required, authed = await _is_authenticated(request)
+        if required and not authed:
+            return RedirectResponse("/login", status_code=302)
+    return templates.TemplateResponse(request, "index.html", {
+        "app_title": "Telegram CRM & AI Copilot",
+        "license": _license_payload(info),
+    })
 
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
+    if not (await license_info()).valid:
+        await ws.close(code=4402)
+        return
     required, authed = await _is_authenticated(ws)
     if required and not authed:
         await ws.close(code=4401)
@@ -324,7 +472,10 @@ async def worker_toggle(payload: dict[str, Any]) -> dict[str, Any]:
 @app.get("/api/proxies")
 async def list_proxies() -> list[dict[str, Any]]:
     rows = await db.fetchall(
-        "SELECT p.*, (SELECT COUNT(*) FROM accounts a WHERE a.proxy_id=p.id) AS account_count "
+        "SELECT p.*, (SELECT COUNT(*) FROM accounts a WHERE a.proxy_id=p.id) AS account_count, "
+        "(SELECT a.id FROM accounts a WHERE a.proxy_id=p.id ORDER BY a.id LIMIT 1) AS account_id, "
+        "(SELECT COALESCE(a.phone, a.first_name, a.session_name) FROM accounts a WHERE a.proxy_id=p.id "
+        " ORDER BY a.id LIMIT 1) AS account_label "
         "FROM proxies p ORDER BY p.id DESC"
     )
     for r in rows:
@@ -385,6 +536,12 @@ async def add_proxies_bulk(p: ProxyBulkPayload) -> dict[str, Any]:
         except ValueError as exc:
             errors_.append(f"{line}: {exc}")
     return {"added": added, "errors": errors_}
+
+
+@app.post("/api/proxies/auto-assign")
+async def auto_assign_proxies() -> dict[str, Any]:
+    """Mỗi tài khoản 1 proxy riêng: gán proxy trống cho TK chưa có / đang dùng chung proxy."""
+    return await state.accounts.auto_assign_proxies()
 
 
 @app.delete("/api/proxies/{proxy_id}")
@@ -460,7 +617,8 @@ async def import_accounts(
         content = await f.read()
         payload.append((f.filename or "unknown.session", content))
     results = await state.accounts.import_sessions(
-        payload, api_id or None, api_hash or None, int(proxy_id) if proxy_id.strip() else None
+        payload, api_id or None, api_hash or None,
+        "auto" if proxy_id.strip() == "auto" else (int(proxy_id) if proxy_id.strip() else None),
     )
     await hub.broadcast("account", {})
     return {"results": results}
@@ -744,12 +902,15 @@ async def get_settings() -> dict[str, Any]:
 @app.post("/api/settings")
 async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
     # Không cho ghi khoá nhạy cảm (mật khẩu/secret) qua API cài đặt chung.
-    values = {k: v for k, v in payload.items() if k in DEFAULT_SETTINGS and k not in SENSITIVE_SETTINGS}
+    values = {k: v for k, v in payload.items()
+              if k in DEFAULT_SETTINGS and k not in SENSITIVE_SETTINGS and k not in INTERNAL_SETTINGS}
     int_keys = {
         "CHECK_INTERVAL_MIN", "CHECK_INTERVAL_MAX", "CONTEXT_MESSAGES", "MIN_NEW_MESSAGES",
         "ACCOUNT_DAILY_LIMIT", "GROUP_DAILY_LIMIT", "ACCOUNT_SEND_GAP_SECONDS", "DRAFT_EXPIRE_HOURS",
         "MAX_PARALLEL_GROUPS", "FLOOD_BUFFER_SECONDS", "HEALTH_CHECK_MINUTES",
         "WORKING_START", "WORKING_END", "ENGAGE_REACTION_RATE", "ENGAGE_REACTION_DAILY_LIMIT",
+        "RATE_LIMIT_STRIKES", "RATE_LIMIT_WINDOW_MINUTES", "RATE_LIMIT_PAUSE_HOURS", "PERMISSION_SYNC_MINUTES",
+        "AUTO_BACKUP_HOURS", "BACKUP_KEEP", "DRAFT_PURGE_DAYS", "LOG_RETENTION_DAYS",
     }
     for key in int_keys & values.keys():
         try:
@@ -764,6 +925,23 @@ async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{hk} phải trong khoảng 0–23 (giờ)")
     if "ENGAGE_REACTION_RATE" in values and not 0 <= int(float(values["ENGAGE_REACTION_RATE"])) <= 100:
         raise ValueError("ENGAGE_REACTION_RATE phải trong khoảng 0–100 (%)")
+    for key in ("RATE_LIMIT_STRIKES", "AUTO_BACKUP_HOURS", "BACKUP_KEEP", "RATE_LIMIT_PAUSE_HOURS"):
+        if key in values and int(float(values[key])) < 1:
+            raise ValueError(f"{key} phải ≥ 1")
+    if "DAILY_REPORT_TIME" in values:
+        m = re.match(r"^\s*(\d{1,2})(?::(\d{1,2}))?\s*$", str(values["DAILY_REPORT_TIME"]))
+        if not m or int(m.group(1)) > 23 or int(m.group(2) or 0) > 59:
+            raise ValueError("Giờ gửi báo cáo phải dạng HH:MM (VD 23:00)")
+        values["DAILY_REPORT_TIME"] = f"{int(m.group(1)):02d}:{int(m.group(2) or 0):02d}"
+    if "RECONNECT_DELAYS" in values:
+        parts = [x for x in re.split(r"[,;\s]+", str(values["RECONNECT_DELAYS"])) if x]
+        try:
+            nums = [int(float(x)) for x in parts]
+        except ValueError as exc:
+            raise ValueError("RECONNECT_DELAYS phải là các số giây, VD 10,30,60") from exc
+        if not nums or any(n < 1 for n in nums):
+            raise ValueError("RECONNECT_DELAYS phải là các số giây ≥ 1, VD 10,30,60")
+        values["RECONNECT_DELAYS"] = ",".join(str(n) for n in nums[:8])
     if "REFERENCE_URL" in values:
         values["REFERENCE_URL"] = _clean_reference_url(values["REFERENCE_URL"])
     if "CHECK_INTERVAL_MIN" in values and "CHECK_INTERVAL_MAX" in values:
@@ -974,6 +1152,47 @@ async def backup() -> Response:
     )
 
 
+@app.get("/api/backups")
+async def list_backups() -> dict[str, Any]:
+    """Danh sách bản sao lưu tự động/thủ công trong thư mục backups/ (giữ BACKUP_KEEP bản mới nhất)."""
+    return {
+        "items": state.maintenance.list_backups(),
+        "last_auto": await db.get_setting("LAST_AUTO_BACKUP_AT"),
+    }
+
+
+@app.post("/api/backups/run")
+async def run_backup_now() -> dict[str, Any]:
+    """Nút "Sao lưu ngay": tạo backups/backup_YYYYMMDD_HHMM.zip và xoay vòng bản cũ."""
+    return await state.maintenance.run_backup(source="manual")
+
+
+@app.get("/api/backups/{name}")
+async def download_saved_backup(name: str) -> FileResponse:
+    path = state.maintenance.backup_path(name)
+    if path is None:
+        raise HTTPException(404, "Không tìm thấy bản sao lưu")
+    return FileResponse(path, media_type="application/zip", filename=name)
+
+
+@app.post("/api/maintenance/cleanup")
+async def cleanup_now() -> dict[str, Any]:
+    return await state.maintenance.run_cleanup_now()
+
+
+@app.get("/api/report/daily")
+async def preview_daily_report() -> dict[str, Any]:
+    return {"text": await state.maintenance.build_daily_report()}
+
+
+@app.post("/api/report/daily/send")
+async def send_daily_report_now() -> dict[str, Any]:
+    ok = await state.maintenance.send_daily_report()
+    if not ok:
+        raise HTTPException(400, "Không gửi được báo cáo: kiểm tra ADMIN_BOT_TOKEN / ADMIN_CHAT_ID (đã /start bot chưa?)")
+    return {"ok": True}
+
+
 @app.post("/api/restore")
 async def restore(file: UploadFile = File(...)) -> dict[str, Any]:
     """Phục hồi từ file zip sao lưu (ghi đè database + session hiện tại)."""
@@ -987,8 +1206,9 @@ async def restore(file: UploadFile = File(...)) -> dict[str, Any]:
         raise HTTPException(400, "File zip không chứa crm.db (không phải bản sao lưu hợp lệ)")
 
     # Gộp WAL vào DB chính rồi dừng mọi hoạt động trước khi thay thế dữ liệu.
+    keep_license = {k: await db.get_setting(k) for k in ("LICENSE_KEY", "LICENSE_ACTIVATED_AT", "LICENSE_LAST_SEEN")}
     await db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    await state.worker.stop()
+    await stop_engine()
     await state.accounts.disconnect_all()
     await db.close()
 
@@ -1025,20 +1245,61 @@ async def restore(file: UploadFile = File(...)) -> dict[str, Any]:
                 data = zf.read(name)
                 await _retry_io(lambda d=data, s=safe: (SESSIONS_DIR / s).write_bytes(d))
                 restored_sessions += 1
+            elif name.startswith("uploads/") and not name.endswith("/"):
+                safe = Path(name).name  # chống path traversal
+                data = zf.read(name)
+                UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+                await _retry_io(lambda d=data, s=safe: (UPLOADS_DIR / s).write_bytes(d))
     finally:
         await db.connect()
-        await state.worker.start()
+        if keep_license["LICENSE_KEY"]:
+            await db.set_settings(keep_license)
+        await license_info(force=True)
+        await start_engine()
     await log_activity(db, "RESTORE", status="DONE",
                        detail=f"Phục hồi DB + {restored_sessions} session từ bản sao lưu")
     return {"ok": True, "sessions": restored_sessions,
             "note": "Đã phục hồi. Nên bấm Check Live/Die để kết nối lại các tài khoản."}
 
 
+def _port_in_use(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex((host if host != "0.0.0.0" else "127.0.0.1", port)) == 0
+
+
+def run() -> None:
+    host = os.environ.get("CRM_HOST", "127.0.0.1")
+    port = int(os.environ.get("CRM_PORT", "8000"))
+    url = f"http://127.0.0.1:{port}"
+    open_browser = os.environ.get("CRM_NO_BROWSER", "").strip() not in {"1", "true", "yes"}
+    # Tạo sẵn thư mục dữ liệu cạnh file .exe (hoặc cạnh main.py khi chạy từ mã nguồn).
+    for folder in (DATA_DIR, SESSIONS_DIR, UPLOADS_DIR, BACKUPS_DIR):
+        folder.mkdir(parents=True, exist_ok=True)
+
+    print("=" * 60)
+    print("  TeleCRM Copilot — Telegram CRM & AI Support")
+    print(f"  Dashboard : {url}")
+    print(f"  Dữ liệu   : {BASE_DIR}")
+    print("  Đóng cửa sổ này để TẮT phần mềm.")
+    print("=" * 60)
+
+    if _port_in_use(host, port):
+        print(f"[INFO] Phần mềm đã chạy sẵn trên cổng {port} — chỉ mở lại trình duyệt.")
+        if open_browser:
+            webbrowser.open(url)
+        if FROZEN:
+            threading.Event().wait(3)
+        return
+    if open_browser:
+        threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    try:
+        uvicorn.run(app, host=host, port=port, reload=False, log_level="info")
+    except Exception:  # noqa: BLE001
+        logger.exception("Không khởi động được server")
+        if FROZEN:
+            input("Nhấn Enter để thoát...")
+
+
 if __name__ == "__main__":
-    uvicorn.run(
-        "main:app",
-        host=os.environ.get("CRM_HOST", "127.0.0.1"),
-        port=int(os.environ.get("CRM_PORT", "8000")),
-        reload=False,
-        log_level="info",
-    )
+    run()
