@@ -1,126 +1,436 @@
-﻿==============================================================
-   TeleCRM Copilot v1.0.0  -  HƯỚNG DẪN SỬ DỤNG NHANH
-==============================================================
+﻿==================================================================
+        TeleCRM Copilot v1.0.0 - HƯỚNG DẪN SỬ DỤNG CHI TIẾT
+==================================================================
 
-Phần mềm chạy trên Windows 10/11 (64-bit). Không cần cài Python
-hay bất kỳ phần mềm nào khác.
+TeleCRM Copilot giúp bạn chăm sóc khách hàng trong các nhóm Telegram
+bằng AI: phần mềm đọc tin nhắn trong nhóm, AI (Google Gemini) soạn
+câu trả lời, bạn duyệt rồi bấm gửi bằng tài khoản Telegram của mình.
+
+Yêu cầu: máy tính Windows 10/11 (64-bit), có Internet.
+Không cần cài Python hay phần mềm nào khác.
 
 
---------------------------------------------------------------
+MỤC LỤC
+------------------------------------------------------------------
+  Bước 1.  Giải nén
+  Bước 2.  Mở phần mềm
+  Bước 3.  Nhập License Key (chỉ 1 lần)
+  Bước 4.  Lấy và điền Gemini API Key (AI)
+  Bước 5.  Lấy và điền Telegram API ID / API Hash
+  Bước 6.  Thêm proxy
+  Bước 7.  Đăng nhập tài khoản Telegram
+  Bước 8.  Thêm nhóm cần hỗ trợ
+  Bước 9.  Phân tích nhóm - AI soạn câu trả lời
+  Bước 10. Duyệt và gửi câu trả lời
+  Bước 11. Chạy tự động hằng ngày
+  Phần A.  Giải thích các mục trong tab Cài đặt
+  Phần B.  Sao lưu, phục hồi, chuyển sang máy khác
+  Phần C.  Lỗi thường gặp và cách xử lý
+  Phần D.  Lời khuyên để tài khoản an toàn
+
+
+==================================================================
 BƯỚC 1. GIẢI NÉN
---------------------------------------------------------------
-1. Nhấp chuột phải vào file  tele-crm-copilot-v1.0.0-windows-x86_64.zip
+==================================================================
+1. Nhấp chuột phải vào file
+       tele-crm-copilot-v1.0.0-windows-x86_64.zip
    -> chọn "Extract All..." (Giải nén tất cả) -> bấm "Extract".
 2. Nên giải nén vào một thư mục cố định, ví dụ:  D:\TeleCRM
-   (KHÔNG chạy trực tiếp bên trong file .zip, KHÔNG để trong
-   thư mục Downloads rồi xoá nhầm).
+   - KHÔNG chạy trực tiếp bên trong file .zip.
+   - KHÔNG để trong thư mục Downloads (dễ bị xoá nhầm).
 
-Lưu ý: toàn bộ dữ liệu của bạn (tài khoản, cài đặt, lịch sử) sẽ
-được lưu trong các thư mục  data\ , sessions\ , backups\  tự tạo
-ngay cạnh file .exe. Khi chuyển máy, hãy copy CẢ thư mục này.
+Sau khi giải nén sẽ có 2 file:
+   TeleCRM-Copilot.exe   - phần mềm
+   README.txt            - hướng dẫn này
+
+Lần chạy đầu, phần mềm tự tạo thêm các thư mục cạnh file .exe:
+   data\       - dữ liệu (cài đặt, tài khoản, nhóm, lịch sử)
+   sessions\   - phiên đăng nhập Telegram (RẤT QUAN TRỌNG, không
+                 gửi cho ai: ai có các file này là vào được tài khoản)
+   backups\    - các bản sao lưu tự động
+=> KHÔNG xoá các thư mục này.
 
 
---------------------------------------------------------------
+==================================================================
 BƯỚC 2. MỞ PHẦN MỀM
---------------------------------------------------------------
-1. Nhấp đúp vào file  TeleCRM-Copilot.exe
-2. Nếu Windows hiện cảnh báo màu xanh "Windows protected your PC":
+==================================================================
+1. Nhấp đúp vào  TeleCRM-Copilot.exe
+2. Nếu Windows hiện khung xanh "Windows protected your PC":
    bấm "More info" (Thông tin thêm) -> bấm "Run anyway" (Vẫn chạy).
    Nếu Windows Firewall hỏi quyền mạng: bấm "Allow access" (Cho phép).
-3. Một cửa sổ màu đen sẽ mở ra - đây là phần mềm đang chạy.
-   Sau khoảng 2 giây, trình duyệt sẽ TỰ MỞ trang quản lý:
+3. Một cửa sổ MÀU ĐEN mở ra - đây là phần mềm đang chạy.
+   Khoảng 2 giây sau, trình duyệt TỰ MỞ trang quản lý:
         http://127.0.0.1:8000
-   Nếu trình duyệt không tự mở, hãy tự mở Chrome/Edge và gõ
-   địa chỉ trên vào thanh địa chỉ.
+   Nếu trình duyệt không tự mở: mở Chrome/Edge, gõ địa chỉ trên.
 
-   QUAN TRỌNG: KHÔNG đóng cửa sổ màu đen khi đang dùng.
-   Đóng cửa sổ màu đen = TẮT phần mềm.
+   QUAN TRỌNG:
+   - Đóng cửa sổ màu đen = TẮT phần mềm. Hãy để nó chạy (có thể thu nhỏ).
+   - Đóng tab trình duyệt KHÔNG tắt phần mềm; mở lại địa chỉ trên là dùng tiếp.
+   - Nhấp đúp file .exe khi phần mềm đang chạy: chỉ mở lại trình duyệt,
+     không chạy thêm bản thứ hai.
+
+Đổi ngôn ngữ giao diện: dùng ô 🌐 ở GÓC DƯỚI BÊN TRÁI màn hình
+(Tiếng Việt, English, Português, 中文, Bahasa Indonesia, Русский).
+
+Trang quản lý có các tab:
+   📊 Tổng quan - số liệu, biểu đồ, hoạt động realtime
+   📝 Duyệt tin - câu trả lời AI soạn, chờ bạn duyệt
+   👤 Tài khoản - tài khoản Telegram dùng để trả lời
+   🌐 Proxy     - proxy cho từng tài khoản
+   👥 Nhóm      - các nhóm Telegram cần hỗ trợ
+   📜 Nhật ký   - lịch sử mọi hoạt động
+   ⚙️ Cài đặt   - API Key, giới hạn, giờ hoạt động, sao lưu...
 
 
---------------------------------------------------------------
+==================================================================
 BƯỚC 3. NHẬP LICENSE KEY (chỉ làm 1 lần)
---------------------------------------------------------------
-1. Lần đầu mở, màn hình sẽ hiện khung "Kích hoạt TeleCRM Copilot".
-2. Dán License Key được cung cấp vào ô nhập, dạng:
+==================================================================
+1. Lần đầu mở, màn hình hiện khung "Kích hoạt TeleCRM Copilot".
+2. Dán License Key nhà cung cấp gửi cho bạn, dạng:
         TCRM-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX
    (viết hoa/thường, có hay không có dấu gạch đều được)
-3. Bấm "Kích hoạt". Khi báo "Kích hoạt thành công", trang sẽ tự
-   tải lại và bạn vào được giao diện chính.
-4. Từ lần sau mở phần mềm sẽ KHÔNG phải nhập lại key.
+3. Bấm "Kích hoạt". Báo "Kích hoạt thành công" -> trang tự tải lại.
+4. Những lần sau mở phần mềm KHÔNG phải nhập lại.
+
+Xem hạn dùng: tab ⚙️ Cài đặt -> mục "🔑 Bản quyền (License)".
+Khi còn dưới 7 ngày, phần mềm sẽ nhắc để bạn gia hạn.
 
 Nếu báo lỗi:
- - "License Key không hợp lệ": kiểm tra lại đã copy đủ key chưa.
+ - "License Key không hợp lệ" / "sai định dạng": kiểm tra đã copy ĐỦ key.
  - "đã hết hạn": liên hệ nhà cung cấp để gia hạn.
- - "được cấp cho máy khác": bấm nút "Copy" bên cạnh "Mã máy" trên
-   màn hình kích hoạt và gửi mã đó cho nhà cung cấp để cấp key mới.
+ - "được cấp cho máy khác": bấm nút "📋 Copy" cạnh "Mã máy" trên màn
+   hình kích hoạt, gửi mã đó cho nhà cung cấp để được cấp key đúng máy.
 
 
---------------------------------------------------------------
-BƯỚC 4. ĐIỀN API KEY (Gemini) TRONG TAB "CÀI ĐẶT"
---------------------------------------------------------------
-Phần mềm dùng AI Google Gemini để đọc tin nhắn và soạn câu trả lời.
+==================================================================
+BƯỚC 4. LẤY VÀ ĐIỀN GEMINI API KEY (bộ não AI)
+==================================================================
+1. Mở  https://aistudio.google.com/apikey
+2. Đăng nhập tài khoản Google -> bấm "Create API key".
+3. Copy TOÀN BỘ chuỗi key vừa tạo (chuỗi dài, ví dụ "AIza..." hoặc "AQ.").
+4. Trong phần mềm: tab ⚙️ Cài đặt -> mục "🔑 Kết nối"
+   -> dán vào ô "Gemini API Key".
+   Ô "Model" để mặc định:  gemini-3.5-flash
+5. Kéo xuống CUỐI trang -> bấm "💾 Lưu cài đặt"
+   (nút chuyển xanh "✔ Đã lưu" là thành công).
+6. Bấm nút "Thử Gemini" -> báo "Kết nối ... thành công" là xong.
 
-1. Lấy API Key miễn phí:
-   - Truy cập  https://aistudio.google.com/apikey
-   - Đăng nhập bằng tài khoản Google -> bấm "Create API key"
-   - Copy toàn bộ chuỗi key vừa tạo (một chuỗi dài, ví dụ "AIza..." hoặc "AQ...").
-2. Trên trang quản lý, bấm tab  "⚙️ Cài đặt".
-3. Dán key vào ô  "Gemini API Key".
-4. Kéo xuống cuối trang, bấm nút  "💾 Lưu cài đặt".
 
---------------------------------------------------------------
-BƯỚC 5. ĐIỀN TELEGRAM API ID / API HASH (chỉ làm 1 lần)
---------------------------------------------------------------
-Đây là mã ứng dụng Telegram cấp miễn phí, BẮT BUỘC có trước khi
-đăng nhập tài khoản Telegram vào phần mềm.
+==================================================================
+BƯỚC 5. LẤY VÀ ĐIỀN TELEGRAM API ID / API HASH (bắt buộc)
+==================================================================
+Đây là mã ứng dụng Telegram cấp MIỄN PHÍ, bắt buộc phải có trước khi
+đăng nhập tài khoản Telegram. Chỉ cần lấy 1 LẦN, dùng chung cho mọi
+tài khoản.
 
-1. Mở trình duyệt, vào  https://my.telegram.org
+1. Mở  https://my.telegram.org
 2. Nhập số điện thoại Telegram CÓ MÃ QUỐC GIA (VD: +84912345678)
    -> bấm "Next".
-3. Mã xác nhận được gửi VÀO ỨNG DỤNG TELEGRAM (không phải SMS).
-   Mở Telegram, copy mã và dán vào trang web -> "Sign In".
-4. Bấm "API development tools".
-5. Điền form (nếu chưa có ứng dụng):
-     App title  : tên bất kỳ, VD  MyCRM
-     Short name : chữ thường, 5-32 ký tự, VD  mycrm2026
-     Platform   : Desktop
-   Các ô khác bỏ trống -> bấm "Create application".
-   (Nếu báo "ERROR": đổi Short name khác, tắt VPN rồi thử lại.)
-6. Copy 2 dòng:
-     App api_id   (một dãy số, VD 12345678)
-     App api_hash (chuỗi 32 ký tự)
-7. Trong phần mềm: tab "⚙️ Cài đặt" -> điền "Telegram API ID (mặc
-   định)" và "Telegram API Hash (mặc định)" -> "💾 Lưu cài đặt".
+3. Mã xác nhận được gửi VÀO ỨNG DỤNG TELEGRAM (không phải SMS):
+   mở Telegram, xem tin nhắn từ tài khoản "Telegram", copy mã,
+   dán vào trang web -> đăng nhập.
+4. Bấm vào ô "Development Tools".
+   !!! TUYỆT ĐỐI KHÔNG bấm "Delete account" (xoá vĩnh viễn tài khoản).
+5. Điền form "Create new application":
+     App title  : tên bất kỳ, ít nhất 5 ký tự, KHÔNG chứa chữ
+                  "Telegram". VD:  MyCRM Tool
+     Short name : chỉ chữ và số, không dấu cách, 5-32 ký tự.
+                  VD:  mycrmtool2026
+     URL        : để trống
+     Platform   : bấm chọn "Desktop"
+     Description: VD  Personal desktop client
+   -> bấm "Create application".
+   (Nếu báo lỗi: đổi Short name khác, tắt VPN rồi thử lại.)
+6. Trang hiện ra 2 dòng, copy lại:
+     api_id   - một dãy số, VD 12345678
+     api_hash - chuỗi 32 ký tự
+7. Trong phần mềm: tab ⚙️ Cài đặt -> mục "🔑 Kết nối" -> điền
+     "Telegram API ID (mặc định)"   <- api_id
+     "Telegram API Hash (mặc định)" <- api_hash
+   -> kéo xuống cuối -> "💾 Lưu cài đặt".
 
-Chỉ cần lấy 1 lần từ 1 số bất kỳ, dùng chung cho mọi tài khoản.
 KHÔNG chia sẻ api_hash cho người khác.
 
 
-Sau đó bạn có thể:
- - Tab "Proxy": thêm proxy (mỗi tài khoản Telegram dùng 1 proxy riêng).
- - Tab "Tài khoản": bấm "Đăng nhập SĐT" (nhập số dạng 0912345678
-   hoặc +84912345678) -> nhập mã OTP gửi về Telegram, hoặc nhập
-   file .session.
- - Tab "Nhóm": thêm nhóm cần hỗ trợ.
- - Bật công tắc "Worker phân tích" ở góc trên bên phải để bắt đầu.
+==================================================================
+BƯỚC 6. THÊM PROXY (khuyên dùng)
+==================================================================
+Mỗi tài khoản Telegram nên dùng 1 proxy RIÊNG (phần mềm không cho
+2 tài khoản dùng chung 1 proxy), giúp giảm rủi ro bị khoá.
+Có thể bỏ qua bước này khi chỉ test, nhưng khi dùng thật nên có.
+
+Thêm 1 proxy: tab 🌐 Proxy -> khung "Thêm proxy" -> điền
+   Tên gợi nhớ, loại (SOCKS5 / HTTP / SOCKS4), Host/IP, Port,
+   Username và Password (nếu proxy có) -> bấm "＋ Thêm".
+
+Thêm nhiều proxy: khung "Thêm hàng loạt", mỗi dòng 1 proxy theo dạng:
+   host:port
+   host:port:user:pass
+   socks5://user:pass@host:port
+-> chọn loại -> bấm "＋ Thêm hàng loạt".
+
+Sau khi thêm, bấm nút Test ở từng proxy để kiểm tra kết nối.
+Cột "Tài khoản đang dùng" cho biết proxy đã gán cho ai hay còn "Trống".
+Nút "🔗 Tự gán proxy trống cho tài khoản": tự chia mỗi tài khoản 1 proxy.
 
 
---------------------------------------------------------------
-CÂU HỎI THƯỜNG GẶP
---------------------------------------------------------------
-* Mở lại file .exe khi phần mềm đang chạy?
-  -> Phần mềm chỉ mở lại trình duyệt, không chạy thêm bản thứ hai.
+==================================================================
+BƯỚC 7. ĐĂNG NHẬP TÀI KHOẢN TELEGRAM
+==================================================================
+Nên dùng tài khoản Telegram dành riêng cho chăm sóc khách hàng
+(không nên dùng tài khoản cá nhân chính).
 
-* Muốn sao lưu dữ liệu?
-  -> Tab "Cài đặt" -> mục "Sao lưu & phục hồi" -> "Sao lưu ngay".
-     Phần mềm cũng tự sao lưu mỗi ngày vào thư mục backups\.
+Cách 1 - Đăng nhập bằng số điện thoại:
+1. Tab 👤 Tài khoản -> bấm "＋ Đăng nhập SĐT".
+2. Ô bên trái: chọn MÃ QUỐC GIA (mặc định +84 · Việt Nam).
+   Ô bên phải: gõ số như bình thường, VD  0912345678
+   (phần mềm tự bỏ số 0 đầu và hiện số đầy đủ bên dưới:
+    → +84912345678 - kiểm tra lại cho đúng).
+3. Chọn proxy cho tài khoản (danh sách chỉ hiện proxy còn trống).
+   Ô API ID / API Hash: để trống (dùng mã đã lưu ở Bước 5).
+4. Bấm "Gửi mã OTP".
+5. Mã OTP gửi về ỨNG DỤNG TELEGRAM của số đó (tin nhắn từ
+   "Telegram"). Nhập mã -> bấm "Xác nhận".
+6. Nếu tài khoản có bật xác minh 2 bước: nhập MẬT KHẨU 2 LỚP
+   (mật khẩu bạn tự đặt trong Telegram, không phải mã OTP)
+   -> bấm "Đăng nhập".
+7. Báo "Đăng nhập thành công" -> tài khoản hiện trong bảng, cột
+   Live/Die là "LIVE" là dùng được.
 
-* Muốn chuyển sang máy khác?
-  -> Tắt phần mềm, copy nguyên thư mục (gồm file .exe + data\ +
-     sessions\ + backups\) sang máy mới. Nếu key khoá theo máy,
-     cần xin key mới cho máy đó.
+Cách 2 - Nhập file .session có sẵn (Telethon):
+   Tab 👤 Tài khoản -> "Choose Files" chọn file .session -> chọn
+   proxy ("Tự gán proxy trống" khi nhập nhiều file) -> bấm "Import".
 
-* Cổng 8000 bị phần mềm khác chiếm?
-  -> Liên hệ nhà cung cấp để được hướng dẫn đổi cổng.
+Các nút hữu ích trong tab Tài khoản:
+   🔍 Check Live/Die  - kiểm tra tài khoản còn hoạt động
+   🤖 Check @SpamBot  - xem Telegram có đang hạn chế tài khoản không
+   🪪 Đồng bộ hồ sơ   - đổi tên/username/bio/ảnh đại diện hàng loạt
+   Ô giới hạn         - số tin tối đa tài khoản được gửi mỗi ngày
+
+
+==================================================================
+BƯỚC 8. THÊM NHÓM CẦN HỖ TRỢ
+==================================================================
+1. Lấy link nhóm trên Telegram (máy tính hoặc điện thoại):
+   - Nhóm công khai: dùng @username của nhóm, hoặc link t.me/tennhom
+   - Nhóm riêng tư: mở nhóm -> bấm vào TÊN NHÓM ở trên cùng ->
+     bấm biểu tượng bút chì (Edit / Quản lý nhóm) -> "Invite Links"
+     (Link mời) -> "Copy Link". Link dạng  https://t.me/+AbCd...
+     (Cần là chủ nhóm hoặc admin mới lấy được link mời.)
+2. Trong phần mềm: tab 👥 Nhóm -> khung "Thêm nhóm":
+   - Ô link: dán link / @username / ID nhóm
+   - Chọn tài khoản phụ trách (tài khoản sẽ trả lời trong nhóm)
+   - Tag: nhãn tuỳ ý để phân loại, VD "Hỗ trợ kỹ thuật"
+   - Tick "Tham gia nhóm" nếu tài khoản CHƯA có trong nhóm
+   - KHÔNG tick "Tự động (nội bộ)" (để mọi câu trả lời qua bạn duyệt)
+   -> bấm "＋ Thêm & kiểm tra quyền".
+3. Cột "Quyền / Slow Mode" hiện "✔ Có thể gửi tin" là sẵn sàng.
+   Nếu "✖ ..." đỏ: đọc lý do (VD nhóm khoá chat, tài khoản bị hạn chế,
+   link mời hết hạn...).
+
+Nút ở mỗi nhóm:
+   ▶ Phân tích - đọc tin nhắn và để AI xử lý NGAY (xem Bước 9)
+   🛡 Quyền     - kiểm tra lại quyền gửi tin trong nhóm
+   🧠 AI        - cấu hình AI riêng cho nhóm này (lời nhắc, chủ đề,
+                  link tài liệu, chính sách link, reaction)
+   Xoá          - bỏ theo dõi nhóm (có thể chọn cho tài khoản rời nhóm)
+
+
+==================================================================
+BƯỚC 9. PHÂN TÍCH NHÓM - AI SOẠN CÂU TRẢ LỜI
+==================================================================
+Lưu ý: phần mềm KHÔNG trả lời tin nhắn do CHÍNH tài khoản phụ trách
+gửi. Khi test, hãy nhắn câu hỏi bằng MỘT TÀI KHOẢN KHÁC.
+
+1. Trong nhóm, có khách nhắn câu hỏi, VD:
+   "Mình nạp tiền 2 lần mà tài khoản chưa được cộng, làm sao ạ?"
+2. Tab 👥 Nhóm -> bấm "▶ Phân tích" ở dòng nhóm đó.
+   Nút đổi thành "⏳ Đang phân tích..." (thường vài giây).
+3. Khi xong, thông báo hiện ở GIỮA PHÍA TRÊN màn hình:
+   - "AI đã soạn bản nháp #..." kèm đoạn trả lời và nút
+     "📝 Mở Duyệt tin" -> bấm để sang duyệt.
+   - "AI bỏ qua, không cần trả lời" -> tin nhắn chỉ là chat phiếm,
+     spam, hoặc không cần hỗ trợ. Đây là hành vi ĐÚNG.
+   - "đang có bản nháp chờ duyệt/gửi" -> nhóm còn 1 bản nháp chưa
+     xử lý; hãy duyệt hoặc bỏ qua bản nháp đó rồi phân tích lại.
+   - "không có tin nhắn mới" -> chưa có gì mới kể từ lần trước.
+
+AI tự trả lời bằng ĐÚNG NGÔN NGỮ của nhóm (nhóm tiếng Anh -> trả lời
+tiếng Anh, nhóm tiếng Việt -> tiếng Việt...).
+
+
+==================================================================
+BƯỚC 10. DUYỆT VÀ GỬI CÂU TRẢ LỜI
+==================================================================
+1. Tab 📝 Duyệt tin: mỗi thẻ là 1 bản nháp, gồm nhóm, tin gốc của
+   khách, và câu trả lời AI soạn.
+2. Bạn có thể SỬA nội dung trong ô trả lời, hoặc chọn
+   "💬 Chèn mẫu trả lời..." để chèn câu mẫu có sẵn.
+3. Bấm "✅ Duyệt gửi" để gửi, hoặc "❌ Bỏ qua" nếu không muốn gửi.
+4. Phần mềm gửi bằng tài khoản phụ trách, trả lời TRÍCH DẪN đúng
+   tin nhắn của khách, có hiệu ứng "đang nhập..." như người thật.
+   Trạng thái đổi: Đã duyệt -> Đang gửi -> Đã gửi.
+
+Ô lọc ở đầu tab: xem các bản nháp Chờ duyệt / Đã gửi / Bỏ qua / Lỗi
+/ Hết hạn / Tất cả.
+Bản nháp chờ quá lâu (mặc định 6 giờ) sẽ tự chuyển "Hết hạn".
+
+LƯU Ý GIỜ HOẠT ĐỘNG: nếu đã bật "Chỉ gửi/phân tích trong khung giờ"
+(mặc định 8h-22h), bản nháp duyệt NGOÀI khung giờ sẽ CHỜ tới giờ mở
+cửa mới gửi. Muốn gửi ngay khi test: tạm bỏ tick ô đó trong Cài đặt.
+
+
+==================================================================
+BƯỚC 11. CHẠY TỰ ĐỘNG HẰNG NGÀY
+==================================================================
+Bật công tắc "Worker phân tích" ở GÓC TRÊN BÊN PHẢI.
+Phần mềm sẽ tự quét các nhóm theo chu kỳ (mặc định 30-60 phút/lần,
+ngẫu nhiên cho tự nhiên), AI soạn bản nháp, bạn chỉ việc vào tab
+📝 Duyệt tin để duyệt.
+
+Công tắc "Tự động gửi (nhóm nội bộ)": cho phép gửi KHÔNG CẦN DUYỆT,
+chỉ áp dụng cho nhóm đã tick "Tự động (nội bộ)". Chỉ nên dùng cho nhóm
+nội bộ của bạn, KHÔNG dùng cho nhóm khách hàng.
+
+Khi không dùng máy, có thể để phần mềm chạy (cửa sổ đen mở) để worker
+làm việc liên tục.
+
+
+==================================================================
+PHẦN A. GIẢI THÍCH CÁC MỤC TRONG TAB CÀI ĐẶT
+==================================================================
+Sau khi sửa bất kỳ mục nào: kéo xuống cuối -> "💾 Lưu cài đặt".
+
+🔑 Kết nối
+   Gemini API Key, Model, Telegram API ID/Hash (Bước 4, 5).
+   Bot quản trị (tuỳ chọn): nhận thông báo & duyệt tin qua Telegram.
+
+⏱ Chu kỳ & giới hạn (giá trị mặc định đã an toàn, không cần đổi)
+   Chu kỳ kiểm tra tối thiểu/tối đa : bao lâu quét nhóm 1 lần (phút)
+   Số tin đọc ngữ cảnh              : AI đọc bao nhiêu tin gần nhất
+   Tối thiểu tin mới để phân tích   : worker chỉ phân tích khi đủ số tin
+                                      mới (nút ▶ Phân tích thì bỏ qua)
+   Giới hạn tin/ngày mỗi tài khoản  : mặc định 20
+   Giới hạn tin/ngày mỗi nhóm       : mặc định 5
+   Giãn cách giữa 2 tin, Typing...  : giúp gửi tự nhiên như người thật
+
+🕐 Giờ hoạt động
+   Chỉ gửi/phân tích trong khung giờ (VD 8 -> 22).
+
+👍 Đánh dấu đã xử lý / 🔥 Reaction tương tác tự động
+   Thả biểu tượng cảm xúc (👍 ❤️ 🔥 👏) lên tin của khách.
+
+🛡 Tự ngắt khi bị giới hạn (Circuit Breaker)
+   Khi Telegram bắt chờ (FloodWait) nhiều lần hoặc @SpamBot báo hạn
+   chế, tài khoản tự TẠM DỪNG vài giờ để tránh bị khoá, hết giờ tự chạy lại.
+
+🔄 Đồng bộ quyền nhóm & kết nối lại
+   Tự phát hiện nhóm bật Slow Mode / khoá chat / cấm link; tự kết nối
+   lại khi rớt mạng.
+
+🧹 Dọn dẹp dữ liệu cũ: tự xoá bản nháp và nhật ký quá cũ.
+
+System Prompt (vai trò, giọng văn)
+   Mô tả cho AI biết nó là ai, nói chuyện thế nào, sản phẩm của bạn
+   là gì. Viết càng rõ, AI trả lời càng đúng. VD:
+   "Bạn là nhân viên CSKH của shop ABC, chuyên bán phần mềm XYZ.
+    Trả lời ngắn gọn, thân thiện, xưng 'mình', gọi khách là 'bạn'.
+    Chính sách hoàn tiền: trong 7 ngày..."
+
+🔗 Link tài liệu/Website mặc định
+   AI chỉ chèn link này ở cuối câu trả lời trong nhóm CHO PHÉP gửi link.
+
+Whitelist / Blacklist chủ đề, Chặn người dùng
+   Chủ đề cần hỗ trợ / chủ đề bỏ qua / người dùng không trả lời.
+
+🔑 Bản quyền: xem hạn License, gỡ key để nhập key khác.
+🔒 Bảo mật Dashboard: đặt mật khẩu mở trang quản lý (nên đặt).
+💾 Sao lưu & phục hồi, 📊 Báo cáo cuối ngày: xem Phần B.
+
+
+==================================================================
+PHẦN B. SAO LƯU, PHỤC HỒI, CHUYỂN SANG MÁY KHÁC
+==================================================================
+Sao lưu tự động: mặc định mỗi 24 giờ, giữ 5 bản gần nhất trong thư
+mục backups\ (tên dạng backup_YYYYMMDD_HHMM.zip). Mỗi bản gồm dữ liệu
++ các file session + ảnh đã tải lên.
+
+Sao lưu ngay: tab ⚙️ Cài đặt -> "💾 Sao lưu ngay" hoặc
+"⬇ Tải bản sao lưu" để tải về máy.
+
+Phục hồi: "⬆ Phục hồi từ zip" -> chọn file backup.
+   CẢNH BÁO: dữ liệu hiện tại sẽ bị GHI ĐÈ. Sau khi phục hồi, vào tab
+   Tài khoản bấm "Check Live/Die".
+
+Chuyển sang máy khác:
+1. Tắt phần mềm (đóng cửa sổ màu đen).
+2. Copy NGUYÊN thư mục (TeleCRM-Copilot.exe + data\ + sessions\ +
+   backups\) sang máy mới, mở file .exe như bình thường.
+3. Nếu License khoá theo máy: xin nhà cung cấp key mới cho máy đó.
+
+
+==================================================================
+PHẦN C. LỖI THƯỜNG GẶP VÀ CÁCH XỬ LÝ
+==================================================================
+"Thiếu API ID / API Hash"
+   -> Chưa làm Bước 5, hoặc chưa bấm "💾 Lưu cài đặt" sau khi điền.
+
+"Số điện thoại không hợp lệ"
+   -> Kiểm tra mã quốc gia đã chọn đúng chưa và dòng xem trước
+      "→ +84..." có đúng số không.
+
+"Mã OTP không đúng" / "đã hết hạn"
+   -> Mã nằm trong ứng dụng Telegram; nhập nhanh, nếu hết hạn bấm
+      Đóng rồi đăng nhập lại để nhận mã mới.
+
+Thử Gemini báo lỗi 404 / model không khả dụng
+   -> Tab Cài đặt, ô "Model" điền:  gemini-3.5-flash  -> Lưu -> thử lại.
+Thử Gemini báo lỗi 400 / 403 / API key
+   -> Key sai hoặc bị thu hồi: tạo key mới (Bước 4).
+Lỗi 429 (quá giới hạn)
+   -> Gói Gemini miễn phí bị giới hạn số lượt; đợi vài phút hoặc nâng gói.
+
+Bấm Phân tích mà không có bản nháp
+   -> Đọc thông báo kết quả (Bước 9). Thường do: AI thấy không cần trả
+      lời, nhóm đang có bản nháp chờ, hoặc câu hỏi do chính tài khoản
+      phụ trách gửi.
+
+Đã duyệt nhưng tin không gửi
+   -> Ngoài giờ hoạt động (xem lưu ý ở Bước 10), hoặc tài khoản/nhóm đã
+      chạm giới hạn tin/ngày, hoặc nhóm khoá chat. Xem tab 📜 Nhật ký.
+
+Nhóm báo "✖" đỏ
+   -> Tài khoản chưa vào nhóm (tick "Tham gia nhóm"), link mời hết hạn,
+      nhóm khoá chat, hoặc admin hạn chế tài khoản.
+
+Tài khoản chuyển "PAUSED" (tạm dừng)
+   -> Telegram đang giới hạn tài khoản; phần mềm tự dừng để bảo vệ và
+      tự chạy lại khi hết thời gian. Không cần làm gì.
+
+Trình duyệt báo "Internal Server Error" hoặc không vào được trang
+   -> Tắt phần mềm (đóng cửa sổ đen), mở lại file .exe.
+
+Cổng 8000 bị phần mềm khác chiếm
+   -> Liên hệ nhà cung cấp để được hướng dẫn đổi cổng.
+
+Bị khoá màn hình License dù đã kích hoạt
+   -> Key hết hạn, hoặc đã chuyển máy (key khoá theo máy). Liên hệ
+      nhà cung cấp.
+
+
+==================================================================
+PHẦN D. LỜI KHUYÊN ĐỂ TÀI KHOẢN AN TOÀN
+==================================================================
+- Mỗi tài khoản dùng 1 proxy riêng, ổn định, cùng khu vực với số điện thoại.
+- Tài khoản mới: dùng tay vài ngày (nhắn tin, vào nhóm) trước khi
+  cho phần mềm trả lời. Đặt tên, ảnh đại diện, bio như người thật.
+- Giữ giới hạn tin/ngày ở mức thấp (mặc định là an toàn), bật giờ
+  hoạt động, không tăng tốc độ quét quá nhanh.
+- Luôn DUYỆT TAY câu trả lời trong nhóm khách hàng; không spam,
+  không gửi quảng cáo hàng loạt.
+- Thường xuyên bấm "Check @SpamBot". Nếu báo hạn chế: tạm ngưng dùng
+  tài khoản đó vài ngày.
+- Không chia sẻ thư mục sessions\, api_hash, License Key cho người khác.
+- Đặt mật khẩu Dashboard (tab Cài đặt -> 🔒 Bảo mật Dashboard).
 
 Mọi vấn đề khác vui lòng liên hệ nhà cung cấp phần mềm.
