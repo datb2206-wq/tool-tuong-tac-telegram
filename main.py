@@ -813,10 +813,19 @@ async def run_group(group_id: int) -> dict[str, Any]:
         raise HTTPException(404, "Nhóm không tồn tại")
     if not group.get("account_id"):
         raise ValueError("Nhóm chưa gán tài khoản phụ trách")
-    started = state.worker.run_group_now(group_id)
-    if not started:
+    waiter: asyncio.Future = asyncio.get_running_loop().create_future()
+    if not state.worker.run_group_now(group_id, waiter=waiter):
         raise ValueError("Nhóm đang được phân tích")
-    return {"started": True}
+    # Đợi kết quả để Dashboard báo rõ "đã phân tích xong" (không chặn worker nếu quá lâu).
+    try:
+        result = await asyncio.wait_for(asyncio.shield(waiter), timeout=150)
+    except asyncio.TimeoutError:
+        return {"started": True, "status": "RUNNING"}
+    if result.get("status") == "DRAFT" and result.get("draft_id"):
+        draft = await db.fetchone("SELECT reply_text, status FROM draft_replies WHERE id=?", (result["draft_id"],))
+        if draft:
+            result.update(reply_text=draft["reply_text"], draft_status=draft["status"])
+    return {"started": True, **result}
 
 
 # ------------------------------------------------------------------- drafts

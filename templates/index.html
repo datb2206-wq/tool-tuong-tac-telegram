@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{ app_title }}</title>
+<script>{% include "i18n.js" %}</script>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
@@ -23,6 +24,20 @@
   .btn-xs { padding:2px 8px; font-size:12px; }
   @keyframes flash { from { background:#fef9c3; } to { background:transparent; } }
   .flash { animation: flash 2s ease-out; }
+  #toasts { position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:95; display:flex; flex-direction:column;
+            align-items:center; gap:8px; width:min(560px, calc(100vw - 24px)); pointer-events:none; }
+  .toast { pointer-events:auto; width:100%; display:flex; gap:10px; align-items:flex-start; padding:12px 14px; border-radius:10px;
+           color:#fff; font-size:14px; line-height:1.4; box-shadow:0 10px 30px rgba(15,23,42,.35); border-left:6px solid rgba(255,255,255,.55);
+           animation: toastIn .25s ease-out; }
+  .toast .t-ico { font-size:20px; line-height:1; } .toast .t-body { flex:1; white-space:pre-line; word-break:break-word; }
+  .toast .t-x { cursor:pointer; opacity:.8; font-size:18px; line-height:1; background:none; border:0; color:#fff; }
+  .toast .t-act { margin-top:8px; display:inline-block; background:#fff; color:#0f172a; font-weight:600; border-radius:6px; padding:4px 10px; font-size:13px; cursor:pointer; border:0; }
+  .toast .t-bar { height:3px; background:rgba(255,255,255,.6); border-radius:2px; margin-top:8px; transform-origin:left; animation: toastBar linear forwards; }
+  .toast-ok { background:#15803d; } .toast-err { background:#b91c1c; } .toast-warn { background:#b45309; } .toast-info { background:#1e293b; }
+  @keyframes toastIn { from { opacity:0; transform:translateY(-10px) scale(.98); } to { opacity:1; transform:none; } }
+  @keyframes toastBar { from { transform:scaleX(1); } to { transform:scaleX(0); } }
+  .btn-busy { opacity:.75; cursor:wait; }
+  .btn-done { background:#15803d !important; color:#fff !important; }
 </style>
 </head>
 <body class="bg-slate-100 text-slate-800 text-sm">
@@ -359,7 +374,7 @@
       </div>
     </div>
   </div>
-  <button class="btn btn-p mt-3" onclick="saveSettings()">💾 Lưu cài đặt</button>
+  <button class="btn btn-p mt-3" onclick="saveSettings(this)">💾 Lưu cài đặt</button>
 </section>
 </main>
 
@@ -367,7 +382,7 @@
 <div id="modal" class="fixed inset-0 bg-black/40 hidden items-center justify-center z-50">
   <div class="bg-white rounded-lg shadow-xl w-full max-w-lg p-5 mx-3" id="modalBody"></div>
 </div>
-<div id="toasts" class="fixed bottom-4 right-4 space-y-2 z-50"></div>
+<div id="toasts"></div>
 
 <script>
 const $ = (s) => document.querySelector(s);
@@ -376,13 +391,49 @@ const esc = (v) => (v === null || v === undefined) ? '' : String(v).replace(/[&<
 let ACCOUNTS = [], PROXIES = [], GROUPS = [], CANNED = [], LOG_OLDEST = 0, CURRENT_TAB = 'dashboard';
 let chartDaily = null, chartGroups = null;
 
-function toast(msg, type='info') {
-  const colors = {info:'bg-slate-800', ok:'bg-green-600', err:'bg-red-600', warn:'bg-amber-500'};
+/* Dịch câu mẫu có {0},{1}... rồi điền giá trị (giá trị người dùng không bị dịch) */
+function T(key, ...args) {
+  const t = window.tr ? window.tr(key, false) : key;
+  return String(t).replace(/\{(\d+)\}/g, (_, i) => args[+i] === undefined ? '' : args[+i]);
+}
+function toast(msg, type='info', opts={}) {
+  const icons = {ok:'✅', err:'⛔', warn:'⚠️', info:'ℹ️'};
+  const t = icons[type] ? type : 'info';
+  const ms = opts.duration || ({ok: 5000, info: 6000, warn: 8000, err: 10000}[t]);
   const el = document.createElement('div');
-  el.className = `${colors[type]||colors.info} text-white px-4 py-2 rounded shadow max-w-md text-sm`;
-  el.textContent = msg;
-  $('#toasts').appendChild(el);
-  setTimeout(() => el.remove(), type === 'err' ? 7000 : 4000);
+  el.className = `toast toast-${t}`;
+  el.innerHTML = `<span class="t-ico">${opts.icon || icons[t]}</span><div class="t-body"><div class="t-msg"></div></div><button class="t-x" title="Đóng">×</button>`;
+  el.querySelector('.t-msg').textContent = msg;
+  if (opts.raw) el.querySelector('.t-msg').setAttribute('data-no-i18n', '');
+  if (opts.action) {
+    const b = document.createElement('button'); b.className = 't-act'; b.textContent = opts.action.label;
+    b.onclick = () => { el.remove(); opts.action.fn(); };
+    el.querySelector('.t-body').appendChild(b);
+  }
+  let timer = null;
+  if (!opts.sticky) {
+    const bar = document.createElement('div'); bar.className = 't-bar'; bar.style.animationDuration = ms + 'ms';
+    el.querySelector('.t-body').appendChild(bar);
+    timer = setTimeout(() => el.remove(), ms);
+    el.addEventListener('mouseenter', () => { clearTimeout(timer); bar.style.animationPlayState = 'paused'; });
+    el.addEventListener('mouseleave', () => { bar.style.animationPlayState = 'running'; timer = setTimeout(() => el.remove(), 2500); });
+  }
+  el.querySelector('.t-x').onclick = () => { clearTimeout(timer); el.remove(); };
+  const box = $('#toasts'); box.appendChild(el);
+  while (box.children.length > 5) box.firstElementChild.remove();
+  return el;
+}
+/* Nút đang xử lý → xong: hiện trạng thái ngay trên nút bấm */
+function btnBusy(btn, label) {
+  if (!btn) return () => {};
+  const html = btn.innerHTML; btn.disabled = true; btn.classList.add('btn-busy'); btn.textContent = label || '⏳ ...';
+  return (doneLabel) => {
+    btn.classList.remove('btn-busy');
+    if (doneLabel) {
+      btn.classList.add('btn-done'); btn.textContent = doneLabel;
+      setTimeout(() => { btn.classList.remove('btn-done'); btn.innerHTML = html; btn.disabled = false; }, 1800);
+    } else { btn.innerHTML = html; btn.disabled = false; }
+  };
 }
 
 async function api(method, url, body, isForm=false) {
@@ -491,11 +542,11 @@ function logRow(l, full) {
     <td class="whitespace-nowrap">${esc(l.created_at)}</td>
     ${full ? `<td>${sBadge(l.level)}</td>` : ''}
     <td class="font-medium">${esc(l.event)}</td>
-    <td>${esc(l.account_label || '')}</td>
-    <td>${esc(l.group_title || '')}</td>
-    <td><div class="clip">${esc(l.topic)}</div></td>
-    <td><div class="clip text-slate-500">${esc(l.original_message)}</div></td>
-    <td><div class="clip text-indigo-700">${esc(l.reply_text)}</div></td>
+    <td data-no-i18n>${esc(l.account_label || '')}</td>
+    <td data-no-i18n>${esc(l.group_title || '')}</td>
+    <td data-no-i18n><div class="clip">${esc(l.topic)}</div></td>
+    <td data-no-i18n><div class="clip text-slate-500">${esc(l.original_message)}</div></td>
+    <td data-no-i18n><div class="clip text-indigo-700">${esc(l.reply_text)}</div></td>
     <td>${sBadge(l.status)}</td>
     <td><div class="clip">${esc(l.detail)}</div></td></tr>`;
 }
@@ -533,9 +584,9 @@ async function loadDrafts() {
         ${d.group_tag ? badge(d.group_tag, 'bg-purple-50 text-purple-700') : ''}
         <span class="ml-auto text-xs text-slate-500">${esc(d.created_at)}</span>
       </div>
-      <div class="mt-1 text-xs"><b>Nhóm:</b> ${esc(d.group_title)} · <b>Tài khoản:</b> ${esc(d.account_label)}</div>
-      <div class="mt-1 text-xs"><b>Chủ đề:</b> ${esc(d.topic_summary)}</div>
-      ${d.target_message_text ? `<div class="mt-2 bg-slate-50 border rounded p-2 text-xs"><div class="text-slate-500 mb-1">Tin gốc #${esc(d.target_message_id)} – ${esc(d.target_sender)}</div>${esc(d.target_message_text)}</div>` : ''}
+      <div class="mt-1 text-xs"><b>Nhóm:</b> <span data-no-i18n>${esc(d.group_title)}</span> · <b>Tài khoản:</b> <span data-no-i18n>${esc(d.account_label)}</span></div>
+      <div class="mt-1 text-xs"><b>Chủ đề:</b> <span data-no-i18n>${esc(d.topic_summary)}</span></div>
+      ${d.target_message_text ? `<div class="mt-2 bg-slate-50 border rounded p-2 text-xs"><div class="text-slate-500 mb-1">Tin gốc #${esc(d.target_message_id)} – ${esc(d.target_sender)}</div><span data-no-i18n>${esc(d.target_message_text)}</span></div>` : ''}
       <textarea id="draftText${d.id}" class="inp w-full mt-2 h-24" ${editable ? '' : 'readonly'}>${esc(d.reply_text)}</textarea>
       ${editable && CANNED.length ? `<select class="inp text-xs mt-1" onchange="insertCanned(${d.id}, this)"><option value="">💬 Chèn mẫu trả lời...</option>${CANNED.map(c => `<option value="${c.id}">${esc(c.title)}</option>`).join('')}</select>` : ''}
       ${d.error ? `<div class="text-xs text-red-600 mt-1">⚠ ${esc(d.error)}</div>` : ''}
@@ -716,13 +767,43 @@ function closeModal() { $('#modal').classList.add('hidden'); $('#modal').classLi
 
 /* ---- login flow ---- */
 let LOGIN_ID = null;
+/* Mã quốc gia: nhóm thường dùng lên đầu, tên nước tự hiển thị theo ngôn ngữ giao diện */
+const COUNTRIES = [['VN','84'],['US','1'],['GB','44'],['RU','7'],['CN','86'],['ID','62'],['BR','55'],['TH','66'],['PH','63'],
+  ['MY','60'],['SG','65'],['KH','855'],['LA','856'],['MM','95'],['IN','91'],['JP','81'],['KR','82'],['HK','852'],['TW','886'],
+  ['AU','61'],['CA','1'],['DE','49'],['FR','33'],['ES','34'],['IT','39'],['PT','351'],['NL','31'],['PL','48'],['UA','380'],
+  ['KZ','7'],['UZ','998'],['TR','90'],['AE','971'],['SA','966'],['EG','20'],['NG','234'],['ZA','27'],['KE','254'],['PK','92'],
+  ['BD','880'],['MX','52'],['AR','54'],['CO','57'],['CL','56'],['PE','51']];
+const LANG_CC = {vi: 'VN', en: 'US', pt: 'BR', zh: 'CN', id: 'ID', ru: 'RU'};
+function countryName(code) {
+  try { return new Intl.DisplayNames([window.CRM_LANG || 'vi'], {type: 'region'}).of(code); } catch (e) { return code; }
+}
+function countryOptions() {
+  let cur = null; try { cur = localStorage.getItem('crm_cc'); } catch (e) {}
+  if (!COUNTRIES.some(c => c[0] === cur)) cur = LANG_CC[window.CRM_LANG] || 'VN';
+  return COUNTRIES.map(([code, dial]) => `<option value="${code}" data-dial="${dial}" ${code === cur ? 'selected' : ''}>+${dial} · ${esc(countryName(code))}</option>`).join('');
+}
+function fullPhone() {
+  const raw = ($('#lgPhone').value || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('+') || raw.startsWith('00')) return '+' + raw.replace(/^00/, '').replace(/\D/g, '');
+  const dial = $('#lgCC').selectedOptions[0].dataset.dial;
+  let digits = raw.replace(/\D/g, '').replace(/^0+/, '');
+  if (digits.startsWith(dial) && digits.length > dial.length + 7) digits = digits.slice(dial.length);  // đã gõ kèm mã nước
+  return '+' + dial + digits;
+}
+function updatePhonePreview() { const el = $('#lgPreview'); if (el) { const p = fullPhone(); el.textContent = p ? '→ ' + p : ''; } }
+document.addEventListener('input', e => { if (e.target && (e.target.id === 'lgPhone')) updatePhonePreview(); });
+document.addEventListener('change', e => { if (e.target && (e.target.id === 'lgCC')) updatePhonePreview(); });
 function openLogin() {
   LOGIN_ID = null;
   const free = freeProxies();
   const pxOpts = free.map(p => `<option value="${p.id}">${esc(p.name)} (${p.proxy_type})</option>`).join('') + '<option value="">— Không proxy —</option>';
   openModal(`<b class="text-base">Đăng nhập tài khoản mới</b>
     <div id="loginStep1" class="space-y-2 mt-3">
-      <input id="lgPhone" class="inp w-full" placeholder="Số điện thoại (VD: +84901234567)">
+      <div class="flex gap-2"><select id="lgCC" class="inp w-44 shrink-0" title="Mã quốc gia">${countryOptions()}</select>
+        <input id="lgPhone" class="inp flex-1" placeholder="Số điện thoại (VD: 912345678)" inputmode="tel"
+               onkeydown="if (event.key === 'Enter') loginStart(this.closest('#loginStep1').querySelector('button'))"></div>
+      <div id="lgPreview" class="text-xs text-slate-500" data-no-i18n></div>
       <select id="lgProxy" class="inp w-full">${pxOpts}</select>
       <div class="grid grid-cols-2 gap-2"><input id="lgApiId" class="inp" placeholder="API ID (trống = mặc định)"><input id="lgApiHash" class="inp" placeholder="API Hash (trống = mặc định)"></div>
       <button class="btn btn-p w-full" onclick="loginStart(this)">Gửi mã OTP</button>
@@ -734,8 +815,11 @@ function openLogin() {
     <div class="flex justify-end mt-4"><button class="btn btn-s" onclick="loginCancel()">Đóng</button></div>`);
 }
 async function loginStart(btn) {
+  const phone = fullPhone();
+  if (!phone) { toast('Vui lòng nhập số điện thoại', 'warn'); $('#lgPhone').focus(); return; }
+  try { localStorage.setItem('crm_cc', $('#lgCC').value); } catch (e) {}
   btn.disabled = true;
-  const r = await act(() => api('POST', '/api/accounts/login/start', {phone: $('#lgPhone').value, proxy_id: $('#lgProxy').value ? parseInt($('#lgProxy').value) : null, api_id: $('#lgApiId').value || null, api_hash: $('#lgApiHash').value || null}));
+  const r = await act(() => api('POST', '/api/accounts/login/start', {phone, proxy_id: $('#lgProxy').value ? parseInt($('#lgProxy').value) : null, api_id: $('#lgApiId').value || null, api_hash: $('#lgApiHash').value || null}));
   btn.disabled = false;
   if (r) { LOGIN_ID = r.login_id; $('#loginStep1').classList.add('hidden'); $('#loginStep2').classList.remove('hidden'); toast('Đã gửi mã tới ' + r.phone, 'ok'); }
 }
@@ -815,7 +899,7 @@ function renderGroups() {
       <td><input type="checkbox" ${g.auto_mode ? 'checked' : ''} onchange="toggleGroupAuto(${g.id}, this)"></td>
       <td><input type="checkbox" ${g.enabled ? 'checked' : ''} onchange="updateGroup(${g.id}, {enabled: this.checked})"></td>
       <td class="whitespace-nowrap">
-        <button class="btn btn-p btn-xs" onclick="runGroup(${g.id})" title="Đọc ngữ cảnh & phân tích ngay">▶ Phân tích</button>
+        <button class="btn btn-p btn-xs" onclick="runGroup(${g.id}, this)" title="Đọc ngữ cảnh & phân tích ngay">▶ Phân tích</button>
         <button class="btn btn-s btn-xs" onclick="inspectGroup(${g.id}, this)">🛡 Quyền</button>
         <button class="btn btn-s btn-xs" onclick="openGroupAI(${g.id})" title="System Prompt / Whitelist riêng cho nhóm này">🧠 AI</button>
         ${isPaused(g.paused_until) || !g.can_send_messages ? `<button class="btn btn-g btn-xs" onclick="resumeGroup(${g.id})">Mở lại</button>` : ''}
@@ -842,7 +926,46 @@ function toggleGroupAuto(id, el) {
 }
 async function inspectGroup(id, btn) { btn.disabled = true; const g = await act(() => api('POST', `/api/groups/${id}/inspect`)); if (g) toast(`${g.title}: ${g.permission_note}`, g.can_send_messages ? 'ok' : 'warn'); loadGroups(); }
 async function inspectAll() { if (await act(() => api('POST', '/api/groups/inspect-all'))) toast('Đang kiểm tra quyền tất cả nhóm...', 'info'); }
-async function runGroup(id) { if (await act(() => api('POST', `/api/groups/${id}/run`))) toast('Đang phân tích nhóm – kết quả hiện ở Tổng quan/Duyệt tin', 'info'); }
+async function runGroup(id, btn) {
+  const done = btnBusy(btn, T('⏳ Đang phân tích...'));
+  const g = (GROUPS || []).find(x => x.id === id);
+  const name = g ? (g.title || ('#' + id)) : ('#' + id);
+  const r = await act(() => api('POST', `/api/groups/${id}/run`));
+  if (!r) { done(); return; }
+  const goDrafts = {label: T('📝 Mở Duyệt tin'), fn: () => showTab('drafts')};
+  const raw = {raw: true};
+  switch (r.status) {
+    case 'DRAFT':
+      done(T('✔ Đã xong'));
+      if (r.auto) toast(T('Phân tích xong «{0}»: AI đã soạn và TỰ GỬI (nhóm nội bộ).', name), 'ok', {...raw, duration: 9000});
+      else toast(T('Phân tích xong «{0}»: AI đã soạn bản nháp #{1}.', name, r.draft_id) + '\n“' + (r.reply_text || '').slice(0, 160) + '”',
+                 'ok', {...raw, sticky: true, action: goDrafts, icon: '📝'});
+      break;
+    case 'SKIP':
+      done(T('✔ Đã xong'));
+      toast(T('Phân tích xong «{0}»: AI bỏ qua, không cần trả lời.', name) + (r.topic ? '\n' + T('Chủ đề: {0}', r.topic) : ''),
+            'info', {...raw, duration: 9000});
+      break;
+    case 'HAS_PENDING':
+      done();
+      toast(T('«{0}» đang có bản nháp chờ duyệt/gửi. Hãy duyệt hoặc bỏ qua bản nháp đó trước khi phân tích lại.', name),
+            'warn', {...raw, action: goDrafts, duration: 10000});
+      break;
+    case 'NO_NEW_MESSAGES':
+      done(T('✔ Đã xong'));
+      toast(T('«{0}»: không có tin nhắn mới để phân tích.', name), 'info', raw);
+      break;
+    case 'RUNNING':
+      done();
+      toast(T('«{0}» vẫn đang được phân tích (mất nhiều thời gian hơn bình thường). Kết quả sẽ hiện ở Duyệt tin.', name),
+            'info', {...raw, duration: 9000});
+      break;
+    default:
+      done();
+      toast(T('Không phân tích được «{0}» ({1}).', name, r.status) + (r.reason ? '\n' + tr(r.reason) : ''), 'err', raw);
+  }
+  loadGroups(); loadStats();
+}
 async function resumeGroup(id) { const r = await act(() => api('POST', `/api/groups/${id}/resume`)); if (r) toast(r.ok ? 'Đã mở lại nhóm' : r.detail, r.ok ? 'ok' : 'warn'); loadGroups(); }
 async function deleteGroup(id) {
   if (!confirm('Xoá nhóm khỏi danh sách theo dõi?')) return;
@@ -867,10 +990,12 @@ async function setPassword() {
   }));
   if (r) { toast(r.detail, 'ok'); $('#secCurrent').value = ''; $('#secNew').value = ''; loadSettings(); checkAuth(); }
 }
-async function saveSettings() {
+async function saveSettings(btn) {
   const body = {};
   $$('[data-key]').forEach(el => body[el.dataset.key] = el.dataset.bool ? (el.checked ? '1' : '0') : el.value);
-  await act(() => api('POST', '/api/settings', body), 'Đã lưu cài đặt');
+  const done = btnBusy(btn, T('⏳ Đang lưu...'));
+  const ok = await act(() => api('POST', '/api/settings', body), 'Đã lưu cài đặt');
+  done(ok ? T('✔ Đã lưu') : null);
 }
 async function testAI() { const r = await act(() => api('POST', '/api/settings/test-ai')); if (r) toast(r.message, r.ok ? 'ok' : 'err'); }
 async function testBot() { const r = await act(() => api('POST', '/api/settings/test-bot')); if (r) toast(r.message, r.ok ? 'ok' : 'err'); }
@@ -897,15 +1022,15 @@ async function loadCharts() {
   chartDaily = new Chart($('#chartDaily'), {
     type: 'line',
     data: { labels: dayLabels, datasets: [
-      { label: 'Đã gửi', data: d.sent, borderColor: CH_LINE, backgroundColor: CH_LINE + '22', tension: .3, fill: true },
-      { label: 'Phân tích', data: d.analyzed, borderColor: CH_LINE2, backgroundColor: CH_LINE2 + '18', tension: .3, fill: true },
+      { label: tr('Đã gửi'), data: d.sent, borderColor: CH_LINE, backgroundColor: CH_LINE + '22', tension: .3, fill: true },
+      { label: tr('Phân tích'), data: d.analyzed, borderColor: CH_LINE2, backgroundColor: CH_LINE2 + '18', tension: .3, fill: true },
     ]},
     options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { boxWidth: 12, font: { size: 11 } } } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
   });
   if (chartGroups) chartGroups.destroy();
   chartGroups = new Chart($('#chartGroups'), {
     type: 'bar',
-    data: { labels: d.top_groups.map(g => g.label), datasets: [{ label: 'Tin gửi hôm nay', data: d.top_groups.map(g => g.c), backgroundColor: CH_BAR }] },
+    data: { labels: d.top_groups.map(g => g.label), datasets: [{ label: tr('Tin gửi hôm nay'), data: d.top_groups.map(g => g.c), backgroundColor: CH_BAR }] },
     options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { precision: 0 } } } },
   });
 }

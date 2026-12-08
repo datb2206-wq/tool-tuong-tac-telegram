@@ -178,29 +178,36 @@ class Worker:
             # Nhịp tick có jitter để không dồn các lượt kiểm tra vào cùng thời điểm.
             await self._wait(self._wake_scan, random.randint(15, 30))
 
-    def _launch(self, group_id: int, force: bool) -> None:
+    def _launch(self, group_id: int, force: bool, waiter: asyncio.Future | None = None) -> None:
         self._inflight.add(group_id)
-        self._spawn(self._run_group(group_id, force), name=f"group-{group_id}")
+        self._spawn(self._run_group(group_id, force, waiter), name=f"group-{group_id}")
 
-    def run_group_now(self, group_id: int) -> bool:
+    def run_group_now(self, group_id: int, waiter: asyncio.Future | None = None) -> bool:
+        """Phân tích ngay (bấm tay). waiter nhận kết quả analyze_group khi xong."""
         if group_id in self._inflight:
             return False
-        self._launch(group_id, force=True)
+        self._launch(group_id, force=True, waiter=waiter)
         return True
 
-    async def _run_group(self, group_id: int, force: bool) -> None:
+    async def _run_group(self, group_id: int, force: bool, waiter: asyncio.Future | None = None) -> None:
+        def resolve(result: dict[str, Any]) -> None:
+            if waiter is not None and not waiter.done():
+                waiter.set_result(result)
+
         try:
             group = await self.db.get_group(group_id)
             if not group or not group.get("account_id"):
+                resolve({"status": "NOT_FOUND"})
                 return
             async with self.accounts.lock(int(group["account_id"])):
-                await self.analyze_group(group_id, force=force)
+                resolve(await self.analyze_group(group_id, force=force))
                 # Giãn cách ngẫu nhiên giữa các lần đọc nhóm của cùng một tài khoản
                 await asyncio.sleep(random.uniform(5, 15))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
             logger.exception("Lỗi xử lý nhóm %s", group_id)
+            resolve({"status": "ERROR", "reason": repr(exc)})
             await log_activity(self.db, "ANALYZE", level="ERROR", group_id=group_id, status="ERROR",
                                detail=f"Lỗi không mong muốn: {exc!r}")
             await self._schedule_next(group_id)
@@ -386,7 +393,8 @@ class Worker:
                                detail=f"Đã phân tích {len(messages)} tin ({len(new_messages)} mới); "
                                       f"link: {link_reason}")
             await self._schedule_next(group_id)
-            return {"status": "SKIP", "topic": decision.topic_summary}
+            return {"status": "SKIP", "topic": decision.topic_summary,
+                    "messages": len(messages), "new_messages": len(new_messages)}
 
         target = next((m for m in messages if m.id == decision.target_message_id), None)
         auto = bool(group.get("auto_mode")) and await self.db.get_bool("AUTO_MODE_ENABLED")
