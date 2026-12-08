@@ -93,22 +93,30 @@
   window.addEventListener('DOMContentLoaded', function () { walk(document.documentElement); document.title = tr(document.title); mountSwitcher(); });
 
   function mountSwitcher() {
-    if (document.getElementById('crmLangSel')) return;
-    var box = document.createElement('div');
-    box.setAttribute('data-no-i18n', '');
-    box.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:2147483000;background:#fff;border:1px solid #cbd5e1;' +
-      'border-radius:8px;padding:3px 6px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.15);display:flex;align-items:center;gap:4px';
-    var sel = document.createElement('select');
-    sel.id = 'crmLangSel';
-    sel.style.cssText = 'border:0;background:transparent;font-size:12px;outline:none;cursor:pointer';
-    Object.keys(LANGS).forEach(function (code) {
-      var o = document.createElement('option'); o.value = code; o.textContent = LANGS[code];
-      if (code === LANG) o.selected = true; sel.appendChild(o);
-    });
-    sel.onchange = function () { try { localStorage.setItem(KEY, sel.value); } catch (e) {} location.reload(); };
-    box.appendChild(document.createTextNode('🌐'));
-    box.appendChild(sel);
-    document.body.appendChild(box);
+    if (document.querySelector('.crm-lang-box')) return;
+    var slots = document.querySelectorAll('[data-lang-slot]');
+    function make(fixed) {
+      var box = document.createElement('div');
+      box.className = 'crm-lang-box';
+      box.setAttribute('data-no-i18n', '');
+      box.title = 'Language / Ngôn ngữ';
+      box.style.cssText = (fixed ? 'position:fixed;right:14px;top:14px;z-index:2147483000;' : '') +
+        'background:#fff;border:2px solid #6366f1;border-radius:10px;padding:5px 10px;font-size:15px;font-weight:600;' +
+        'color:#0f172a;box-shadow:0 2px 10px rgba(0,0,0,.25);display:inline-flex;align-items:center;gap:6px';
+      var sel = document.createElement('select');
+      sel.style.cssText = 'border:0;background:transparent;font-size:15px;font-weight:600;color:#0f172a;outline:none;cursor:pointer';
+      Object.keys(LANGS).forEach(function (code) {
+        var o = document.createElement('option'); o.value = code; o.textContent = LANGS[code];
+        if (code === LANG) o.selected = true; sel.appendChild(o);
+      });
+      sel.onchange = function () { try { localStorage.setItem(KEY, sel.value); } catch (e) {} location.reload(); };
+      var ico = document.createElement('span'); ico.textContent = '🌐'; ico.style.fontSize = '18px';
+      box.appendChild(ico);
+      box.appendChild(sel);
+      return box;
+    }
+    if (slots.length) { for (var i = 0; i < slots.length; i++) slots[i].appendChild(make(false)); }
+    else document.body.appendChild(make(true));
   }
 })();
 {% endraw %}

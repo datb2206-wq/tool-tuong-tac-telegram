@@ -69,7 +69,7 @@ BƯỚC 2. MỞ PHẦN MỀM
    - Nhấp đúp file .exe khi phần mềm đang chạy: chỉ mở lại trình duyệt,
      không chạy thêm bản thứ hai.
 
-Đổi ngôn ngữ giao diện: dùng ô 🌐 ở GÓC DƯỚI BÊN TRÁI màn hình
+Đổi ngôn ngữ giao diện: dùng ô 🌐 viền tím ở GÓC TRÊN BÊN PHẢI màn hình
 (Tiếng Việt, English, Português, 中文, Bahasa Indonesia, Русский).
 
 Trang quản lý có các tab:

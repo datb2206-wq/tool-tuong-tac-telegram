@@ -49,6 +49,7 @@
 <!-- ================= LICENSE LOCK ================= -->
 <div id="licenseLock" class="fixed inset-0 z-[100] bg-slate-900/95 backdrop-blur hidden items-center justify-center p-4">
   <div class="bg-white rounded-xl shadow-2xl w-full max-w-md p-6 space-y-4">
+    <div class="flex justify-end" data-lang-slot></div>
     <div class="text-center space-y-1">
       <div class="text-4xl">🔐</div>
       <div class="text-lg font-bold">Kích hoạt TeleCRM Copilot</div>
@@ -71,6 +72,7 @@
   <div class="font-bold text-lg">📡 Telegram CRM &amp; AI Support Copilot</div>
   <div class="flex items-center gap-2 text-xs"><span id="wsDot" class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></span><span id="wsText">Mất kết nối</span></div>
   <div class="ml-auto flex items-center gap-4">
+    <div data-lang-slot></div>
     <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="tglWorker" class="w-4 h-4"> <span>Worker phân tích</span></label>
     <label class="flex items-center gap-2 cursor-pointer" title="Chỉ áp dụng cho nhóm đã bật 'Tự động (nội bộ)'"><input type="checkbox" id="tglAuto" class="w-4 h-4"> <span>Tự động gửi (nhóm nội bộ)</span></label>
     <span id="licBadge" class="text-xs text-slate-300"></span>
