@@ -227,7 +227,7 @@ class AIEngine:
             override_system_prompt if override_system_prompt and override_system_prompt.strip()
             else settings.get("SYSTEM_PROMPT")
         ) or ""
-        model = (settings.get("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+        model = (settings.get("GEMINI_MODEL") or "gemini-3.5-flash").strip()
         try:
             temperature = float(settings.get("AI_TEMPERATURE") or 0.4)
         except ValueError:
@@ -364,7 +364,7 @@ class AIEngine:
     async def test_connection(self) -> tuple[bool, str]:
         try:
             client = await self._get_client()
-            model = (await self.db.get_setting("GEMINI_MODEL")) or "gemini-2.5-flash"
+            model = (await self.db.get_setting("GEMINI_MODEL")) or "gemini-3.5-flash"
             resp = await asyncio.wait_for(
                 client.aio.models.generate_content(
                     model=model,

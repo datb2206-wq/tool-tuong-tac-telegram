@@ -46,7 +46,7 @@ Thư mục dữ liệu có thể đổi qua biến môi trường `CRM_DATA_DIR`
 ## Thiết lập lần đầu (tab ⚙️ Cài đặt)
 
 1. **Telegram API ID / API Hash**: lấy tại <https://my.telegram.org> → API development tools.
-2. **Gemini API Key**: lấy tại Google AI Studio. Model mặc định `gemini-2.5-flash`.
+2. **Gemini API Key**: lấy tại Google AI Studio. Model mặc định `gemini-3.5-flash`.
 3. **ADMIN_BOT_TOKEN / ADMIN_CHAT_ID** (tuỳ chọn): tạo bot qua @BotFather, nhắn `/start` cho bot, lấy chat id
    của bạn (VD qua @userinfobot). Bấm "Thử Bot quản trị" để kiểm tra. Bot sẽ nhận cảnh báo Circuit Breaker và
    bản nháp kèm nút **Duyệt gửi / Bỏ qua**.

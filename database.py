@@ -66,7 +66,7 @@ DEFAULT_SYSTEM_PROMPT = (
 
 DEFAULT_SETTINGS: dict[str, str] = {
     "GEMINI_API_KEY": "",
-    "GEMINI_MODEL": "gemini-2.5-flash",
+    "GEMINI_MODEL": "gemini-3.5-flash",
     "AI_TEMPERATURE": "0.4",
     "TELEGRAM_API_ID": "",
     "TELEGRAM_API_HASH": "",
