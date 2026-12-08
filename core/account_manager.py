@@ -79,9 +79,15 @@ def sanitize_name(value: str) -> str:
 
 
 def normalize_phone(phone: str) -> str:
-    digits = re.sub(r"\D", "", phone or "")
-    if not digits:
-        raise AccountError("Số điện thoại không hợp lệ")
+    raw = (phone or "").strip()
+    digits = re.sub(r"\D", "", raw)
+    if not raw.startswith("+"):
+        if digits.startswith("00"):        # 0084... → 84...
+            digits = digits[2:]
+        elif digits.startswith("0"):       # số nội địa VN 09x/08x/03x... → +84
+            digits = "84" + digits[1:]
+    if len(digits) < 8:
+        raise AccountError("Số điện thoại không hợp lệ (ghi kèm mã quốc gia, VD +84 912 345 678)")
     return "+" + digits
 
 

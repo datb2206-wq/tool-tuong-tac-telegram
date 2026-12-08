@@ -63,14 +63,44 @@ Phần mềm dùng AI Google Gemini để đọc tin nhắn và soạn câu tr�
 1. Lấy API Key miễn phí:
    - Truy cập  https://aistudio.google.com/apikey
    - Đăng nhập bằng tài khoản Google -> bấm "Create API key"
-   - Copy chuỗi key (bắt đầu bằng "AIza...").
+   - Copy toàn bộ chuỗi key vừa tạo (một chuỗi dài, ví dụ "AIza..." hoặc "AQ...").
 2. Trên trang quản lý, bấm tab  "⚙️ Cài đặt".
 3. Dán key vào ô  "Gemini API Key".
 4. Kéo xuống cuối trang, bấm nút  "💾 Lưu cài đặt".
 
+--------------------------------------------------------------
+BƯỚC 5. ĐIỀN TELEGRAM API ID / API HASH (chỉ làm 1 lần)
+--------------------------------------------------------------
+Đây là mã ứng dụng Telegram cấp miễn phí, BẮT BUỘC có trước khi
+đăng nhập tài khoản Telegram vào phần mềm.
+
+1. Mở trình duyệt, vào  https://my.telegram.org
+2. Nhập số điện thoại Telegram CÓ MÃ QUỐC GIA (VD: +84912345678)
+   -> bấm "Next".
+3. Mã xác nhận được gửi VÀO ỨNG DỤNG TELEGRAM (không phải SMS).
+   Mở Telegram, copy mã và dán vào trang web -> "Sign In".
+4. Bấm "API development tools".
+5. Điền form (nếu chưa có ứng dụng):
+     App title  : tên bất kỳ, VD  MyCRM
+     Short name : chữ thường, 5-32 ký tự, VD  mycrm2026
+     Platform   : Desktop
+   Các ô khác bỏ trống -> bấm "Create application".
+   (Nếu báo "ERROR": đổi Short name khác, tắt VPN rồi thử lại.)
+6. Copy 2 dòng:
+     App api_id   (một dãy số, VD 12345678)
+     App api_hash (chuỗi 32 ký tự)
+7. Trong phần mềm: tab "⚙️ Cài đặt" -> điền "Telegram API ID (mặc
+   định)" và "Telegram API Hash (mặc định)" -> "💾 Lưu cài đặt".
+
+Chỉ cần lấy 1 lần từ 1 số bất kỳ, dùng chung cho mọi tài khoản.
+KHÔNG chia sẻ api_hash cho người khác.
+
+
 Sau đó bạn có thể:
  - Tab "Proxy": thêm proxy (mỗi tài khoản Telegram dùng 1 proxy riêng).
- - Tab "Tài khoản": đăng nhập số Telegram hoặc nhập file .session.
+ - Tab "Tài khoản": bấm "Đăng nhập SĐT" (nhập số dạng 0912345678
+   hoặc +84912345678) -> nhập mã OTP gửi về Telegram, hoặc nhập
+   file .session.
  - Tab "Nhóm": thêm nhóm cần hỗ trợ.
  - Bật công tắc "Worker phân tích" ở góc trên bên phải để bắt đầu.
 
