@@ -23,6 +23,7 @@ MỤC LỤC
   Bước 9.  Phân tích nhóm - AI soạn câu trả lời
   Bước 10. Duyệt và gửi câu trả lời
   Bước 11. Chạy tự động hằng ngày
+  Bước 12. Lịch gửi - tự gửi mẫu tin soạn sẵn 24/24
   Phần A.  Giải thích các mục trong tab Cài đặt
   Phần B.  Sao lưu, phục hồi, chuyển sang máy khác
   Phần C.  Lỗi thường gặp và cách xử lý
@@ -78,6 +79,7 @@ Trang quản lý có các tab:
    👤 Tài khoản - tài khoản Telegram dùng để trả lời
    🌐 Proxy     - proxy cho từng tài khoản
    👥 Nhóm      - các nhóm Telegram cần hỗ trợ
+   📢 Lịch gửi  - tự gửi mẫu tin soạn sẵn theo chu kỳ
    📜 Nhật ký   - lịch sử mọi hoạt động
    ⚙️ Cài đặt   - API Key, giới hạn, giờ hoạt động, sao lưu...
 
@@ -294,6 +296,65 @@ nội bộ của bạn, KHÔNG dùng cho nhóm khách hàng.
 
 Khi không dùng máy, có thể để phần mềm chạy (cửa sổ đen mở) để worker
 làm việc liên tục.
+
+
+==================================================================
+BƯỚC 12. LỊCH GỬI - TỰ GỬI MẪU TIN SOẠN SẴN 24/24
+==================================================================
+Dùng khi bạn muốn phần mềm tự đăng một nội dung có sẵn (thông báo,
+khuyến mãi, nhắc lịch...) vào các nhóm theo chu kỳ, cả ngày lẫn đêm.
+Phần này KHÔNG dùng AI và KHÔNG cần duyệt.
+
+!!! CHỈ dùng cho nhóm của bạn hoặc nhóm mà admin cho phép đăng bài.
+    Gửi lặp lại vào nhóm của người khác sẽ bị báo spam, bị kick và
+    tài khoản rất dễ bị Telegram khoá.
+
+Cách tạo:
+  1. Mở tab 📢 Lịch gửi -> bấm "＋ Tạo lịch gửi".
+  2. Tên lịch: đặt tên dễ nhớ, VD "Thông báo khuyến mãi".
+  3. Mẫu tin nhắn: gõ nội dung cần gửi. Muốn có nhiều mẫu thì ngăn
+     cách bằng một dòng chỉ có 3 dấu gạch: ---
+     Ví dụ:
+         Chào cả nhà, hôm nay shop giảm 20% ...
+         ---
+         Ưu đãi cuối tuần: mua 2 tặng 1 ...
+     Mỗi lần gửi phần mềm chọn ngẫu nhiên 1 mẫu, không lặp lại đúng
+     mẫu vừa gửi ở nhóm đó.
+     Mẹo: viết {Chào|Xin chào|Hello} cả nhà -> mỗi lần phần mềm tự
+     chọn ngẫu nhiên 1 từ trong ngoặc, tin nhắn đỡ bị trùng lặp.
+  4. Chu kỳ từ ... đến ... (phút): mỗi nhóm sẽ được gửi 1 tin sau một
+     khoảng ngẫu nhiên trong khoảng này. Tối thiểu 10 phút.
+     Khuyên dùng: 120 - 180 phút (2-3 tiếng một lần).
+  5. Tối đa tin/nhóm/ngày: đủ số này thì nhóm đó nghỉ tới ngày mai.
+     0 = không giới hạn (không khuyến khích).
+  6. "Chỉ gửi trong Giờ hoạt động": tick = chỉ gửi trong khung giờ đặt
+     ở tab Cài đặt. BỎ TICK = gửi 24/24.
+  7. Tick các nhóm muốn gửi (có nút Chọn tất cả / Bỏ chọn).
+     Nhóm ghi "(không gửi được)" là tài khoản đang bị cấm chat ở đó.
+  8. Tick "Bật ngay" -> bấm 💾 Lưu.
+
+Tin được gửi bằng TÀI KHOẢN PHỤ TRÁCH của từng nhóm (chọn ở tab Nhóm).
+Lần gửi đầu tiên bắt đầu sau khoảng 1-10 phút, các nhóm được rải ra
+không gửi dồn cùng lúc.
+
+Theo dõi: mỗi lịch hiện bảng các nhóm với số tin đã gửi hôm nay, giờ
+gửi kế tiếp và trạng thái (Đã gửi lúc..., Giãn cách tài khoản: chờ...,
+Đã đủ X tin hôm nay...). Mọi lần gửi đều ghi vào tab 📜 Nhật ký.
+
+Các nút:
+  Ô tick cạnh tên lịch - bật / tạm dừng lịch
+  ⚡ Gửi ngay 1 lượt   - cho tất cả nhóm của lịch gửi luôn (vẫn giãn
+                         cách giữa các tin, vẫn tính giới hạn/ngày)
+  ✏️ Sửa / Xoá         - chỉnh sửa hoặc xoá lịch
+
+An toàn: Lịch gửi dùng chung các lớp bảo vệ với phần trả lời AI:
+  - Giãn cách giữa 2 tin của cùng tài khoản (mục "Giãn cách giữa 2 tin
+    của 1 TK" ở tab Cài đặt).
+  - Tôn trọng Slow Mode của nhóm.
+  - Giới hạn tổng tin lịch gửi/ngày cho mỗi tài khoản: mục "Lịch gửi:
+    tối đa tin/ngày mỗi TK" ở tab Cài đặt (mặc định 40).
+  - Telegram báo FloodWait / spam / bị cấm -> tự tạm dừng tài khoản
+    hoặc nhóm đó, giống phần trả lời AI.
 
 
 ==================================================================

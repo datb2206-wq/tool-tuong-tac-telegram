@@ -83,6 +83,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "ACCOUNT_DAILY_LIMIT": "20",
     "GROUP_DAILY_LIMIT": "5",
     "ACCOUNT_SEND_GAP_SECONDS": "90",
+    "SCHEDULE_ACCOUNT_DAILY_LIMIT": "40",   # Lịch gửi: tối đa tin/ngày mỗi tài khoản (0 = không giới hạn)
     "TYPING_MIN_SECONDS": "3",
     "TYPING_MAX_SECONDS": "8",
     "DRAFT_EXPIRE_HOURS": "6",
@@ -257,6 +258,39 @@ CREATE TABLE IF NOT EXISTS canned_replies (
     created_at TEXT NOT NULL
 );
 
+-- Lịch gửi mẫu tin định kỳ (gửi theo chu kỳ, không cần AI/duyệt)
+CREATE TABLE IF NOT EXISTS scheduled_posts (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    templates     TEXT NOT NULL,                 -- nhiều mẫu, ngăn cách bằng dòng '---'
+    interval_min  INTEGER NOT NULL DEFAULT 120,  -- phút
+    interval_max  INTEGER NOT NULL DEFAULT 180,  -- phút
+    daily_limit   INTEGER NOT NULL DEFAULT 6,    -- tối đa tin/ngày mỗi nhóm của lịch này
+    respect_hours INTEGER NOT NULL DEFAULT 0,    -- 1 = chỉ gửi trong Giờ hoạt động; 0 = 24/24
+    enabled       INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_targets (
+    post_id       INTEGER NOT NULL REFERENCES scheduled_posts(id) ON DELETE CASCADE,
+    group_id      INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    next_run_at   TEXT,
+    last_index    INTEGER,
+    last_status   TEXT,
+    PRIMARY KEY (post_id, group_id)
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_sends (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id     INTEGER,
+    group_id    INTEGER,
+    account_id  INTEGER,
+    message_id  INTEGER,
+    text        TEXT,
+    sent_at     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sched_sends ON scheduled_sends(account_id, group_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_drafts_status ON draft_replies(status);
 CREATE INDEX IF NOT EXISTS idx_drafts_sent ON draft_replies(account_id, group_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_logs_created ON activity_logs(created_at);
@@ -432,12 +466,13 @@ class Database:
     async def last_sent_at(
         self, account_id: int, group_id: int | None = None
     ) -> datetime | None:
-        sql = "SELECT MAX(sent_at) FROM draft_replies WHERE status='SENT' AND account_id=?"
-        params: list[Any] = [account_id]
-        if group_id is not None:
-            sql += " AND group_id=?"
-            params.append(group_id)
-        return parse_time(await self.fetchval(sql, params))
+        """Lần gửi gần nhất của tài khoản (gồm cả trả lời AI lẫn tin theo Lịch gửi)."""
+        grp = " AND group_id=?" if group_id is not None else ""
+        sql = (f"SELECT MAX(t) FROM ("
+               f"SELECT MAX(sent_at) AS t FROM draft_replies WHERE status='SENT' AND account_id=?{grp} "
+               f"UNION ALL SELECT MAX(sent_at) FROM scheduled_sends WHERE account_id=?{grp})")
+        params: list[Any] = [account_id] + ([group_id] if group_id is not None else [])
+        return parse_time(await self.fetchval(sql, params * 2))
 
 
 db = Database()

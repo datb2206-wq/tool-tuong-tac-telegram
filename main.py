@@ -36,10 +36,11 @@ from core.events import LOG_SELECT, hub, log_activity
 from core.group_manager import GroupError, GroupManager
 from core.safety import AdminNotifier, CircuitBreaker
 from core.maintenance import Maintenance
+from core.scheduler import Scheduler, split_templates
 from core.worker import DRAFT_SELECT, Worker, links_allowed_by_rights, resolve_link_policy
 from database import (
     BASE_DIR, BACKUPS_DIR, DATA_DIR, DB_PATH, DEFAULT_SETTINGS, FROZEN, RESOURCE_DIR, SESSIONS_DIR,
-    UPLOADS_DIR, db, now_str, today_str,
+    UPLOADS_DIR, db, now_str, shift_str, today_str,
 )
 
 # Khoá cài đặt nhạy cảm không cho ghi qua API cài đặt chung.
@@ -89,6 +90,7 @@ async def lifespan(app: FastAPI):
     state.groups = GroupManager(db, state.accounts, state.breaker)
     state.ai = AIEngine(db)
     state.worker = Worker(db, state.accounts, state.groups, state.ai, state.breaker, state.notifier)
+    state.scheduler = Scheduler(db, state.accounts, state.groups, state.breaker, state.worker.working_hours_ok)
     state.maintenance = Maintenance(db, state.accounts, state.groups, state.notifier, state.worker)
     state.engine_running = False
     state.engine_lock = asyncio.Lock()
@@ -150,6 +152,7 @@ async def start_engine() -> None:
         if state.engine_running:
             return
         await state.worker.start()
+        await state.scheduler.start()
         await state.maintenance.start()
         state.engine_running = True
 
@@ -159,6 +162,7 @@ async def stop_engine() -> None:
         if not state.engine_running:
             return
         await state.maintenance.stop()
+        await state.scheduler.stop()
         await state.worker.stop()
         state.engine_running = False
 
@@ -1076,6 +1080,121 @@ async def update_canned(canned_id: int, payload: dict[str, Any]) -> dict[str, An
 @app.delete("/api/canned/{canned_id}")
 async def delete_canned(canned_id: int) -> dict[str, Any]:
     await db.update("DELETE FROM canned_replies WHERE id=?", (canned_id,))
+    return {"ok": True}
+
+
+# --------------------------------------------------------------- lịch gửi mẫu tin
+def _schedule_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    name = (payload.get("name") or "").strip()
+    templates = (payload.get("templates") or "").strip()
+    if not name:
+        raise ValueError("Nhập tên lịch gửi")
+    if not split_templates(templates):
+        raise ValueError("Nhập ít nhất 1 mẫu tin")
+    try:
+        lo = int(payload.get("interval_min") or 120)
+        hi = int(payload.get("interval_max") or lo)
+        limit = int(payload.get("daily_limit") if payload.get("daily_limit") not in (None, "") else 6)
+    except (TypeError, ValueError):
+        raise ValueError("Chu kỳ / giới hạn phải là số")
+    if lo < 10:
+        raise ValueError("Chu kỳ tối thiểu là 10 phút để tránh bị Telegram coi là spam")
+    return {
+        "name": name[:120], "templates": templates[:20000],
+        "interval_min": lo, "interval_max": max(lo, hi), "daily_limit": max(0, limit),
+        "respect_hours": 1 if payload.get("respect_hours") else 0,
+        "enabled": 1 if payload.get("enabled") else 0,
+    }
+
+
+async def _schedule_set_targets(post_id: int, group_ids: list[Any]) -> None:
+    ids = {int(g) for g in group_ids or [] if str(g).strip().lstrip("-").isdigit()}
+    if not ids:
+        raise ValueError("Chọn ít nhất 1 nhóm nhận tin")
+    current = {r["group_id"] for r in await db.fetchall(
+        "SELECT group_id FROM scheduled_targets WHERE post_id=?", (post_id,))}
+    for gid in current - ids:
+        await db.update("DELETE FROM scheduled_targets WHERE post_id=? AND group_id=?", (post_id, gid))
+    import random as _r
+    for gid in ids - current:
+        if await db.fetchone("SELECT id FROM groups WHERE id=?", (gid,)):
+            # Rải mốc gửi đầu tiên 1–10 phút để các nhóm không gửi dồn cùng lúc.
+            await db.insert(
+                "INSERT INTO scheduled_targets(post_id, group_id, next_run_at) VALUES (?,?,?)",
+                (post_id, gid, shift_str(_r.uniform(60, 600))))
+
+
+@app.get("/api/schedules")
+async def list_schedules() -> list[dict[str, Any]]:
+    posts = await db.fetchall("SELECT * FROM scheduled_posts ORDER BY id DESC")
+    today = today_str()
+    for p in posts:
+        p["template_count"] = len(split_templates(p["templates"]))
+        p["targets"] = await db.fetchall(
+            """
+            SELECT t.group_id, t.next_run_at, t.last_status, g.title AS group_title,
+                   (SELECT COUNT(*) FROM scheduled_sends s WHERE s.post_id=t.post_id AND s.group_id=t.group_id
+                      AND substr(s.sent_at,1,10)=?) AS sent_today
+            FROM scheduled_targets t LEFT JOIN groups g ON g.id=t.group_id
+            WHERE t.post_id=? ORDER BY g.title COLLATE NOCASE
+            """, (today, p["id"]))
+        p["sent_today"] = sum(int(t["sent_today"] or 0) for t in p["targets"])
+        p["sent_total"] = int(await db.fetchval(
+            "SELECT COUNT(*) FROM scheduled_sends WHERE post_id=?", (p["id"],), 0))
+    return posts
+
+
+@app.post("/api/schedules")
+async def add_schedule(payload: dict[str, Any]) -> dict[str, Any]:
+    f = _schedule_fields(payload)
+    if not payload.get("group_ids"):
+        raise ValueError("Chọn ít nhất 1 nhóm nhận tin")
+    pid = await db.insert(
+        "INSERT INTO scheduled_posts(name, templates, interval_min, interval_max, daily_limit, respect_hours, enabled, created_at) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (f["name"], f["templates"], f["interval_min"], f["interval_max"], f["daily_limit"],
+         f["respect_hours"], f["enabled"], now_str()))
+    await _schedule_set_targets(pid, payload.get("group_ids"))
+    await log_activity(db, "SCHEDULED", status="CREATED", detail=f"Tạo lịch gửi «{f['name']}»")
+    state.scheduler.wake()
+    return {"id": pid}
+
+
+@app.put("/api/schedules/{post_id}")
+async def update_schedule(post_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    if not await db.fetchone("SELECT id FROM scheduled_posts WHERE id=?", (post_id,)):
+        raise HTTPException(404, "Lịch gửi không tồn tại")
+    f = _schedule_fields(payload)
+    await db.update_fields("scheduled_posts", post_id, f)
+    await _schedule_set_targets(post_id, payload.get("group_ids"))
+    state.scheduler.wake()
+    return {"ok": True}
+
+
+@app.post("/api/schedules/{post_id}/toggle")
+async def toggle_schedule(post_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    enabled = 1 if payload.get("enabled") else 0
+    n = await db.update("UPDATE scheduled_posts SET enabled=? WHERE id=?", (enabled, post_id))
+    if not n:
+        raise HTTPException(404, "Lịch gửi không tồn tại")
+    await log_activity(db, "SCHEDULED", status="ON" if enabled else "OFF",
+                       detail=f"{'Bật' if enabled else 'Tắt'} lịch gửi #{post_id}")
+    state.scheduler.wake()
+    return {"ok": True}
+
+
+@app.post("/api/schedules/{post_id}/run-now")
+async def run_schedule_now(post_id: int) -> dict[str, Any]:
+    """Đưa mọi nhóm của lịch về hàng chờ ngay (vẫn tuân thủ giãn cách, Slow Mode, giới hạn/ngày)."""
+    n = await db.update("UPDATE scheduled_targets SET next_run_at=? WHERE post_id=?", (now_str(), post_id))
+    state.scheduler.wake()
+    return {"ok": True, "targets": n}
+
+
+@app.delete("/api/schedules/{post_id}")
+async def delete_schedule(post_id: int) -> dict[str, Any]:
+    await db.update("DELETE FROM scheduled_targets WHERE post_id=?", (post_id,))
+    await db.update("DELETE FROM scheduled_posts WHERE id=?", (post_id,))
     return {"ok": True}
 
 

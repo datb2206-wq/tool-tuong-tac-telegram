@@ -86,6 +86,7 @@
   <button class="tab-btn btn" data-tab="accounts">👤 Tài khoản</button>
   <button class="tab-btn btn" data-tab="proxies">🌐 Proxy</button>
   <button class="tab-btn btn" data-tab="groups">👥 Nhóm</button>
+  <button class="tab-btn btn" data-tab="schedules">📢 Lịch gửi</button>
   <button class="tab-btn btn" data-tab="logs">📜 Nhật ký</button>
   <button class="tab-btn btn" data-tab="settings">⚙️ Cài đặt</button>
 </nav>
@@ -240,6 +241,20 @@
   </div>
 </section>
 
+<!-- ================= SCHEDULES ================= -->
+<section id="tab-schedules" class="tab hidden">
+  <div class="bg-white rounded-lg shadow p-3 mb-3 flex flex-wrap items-center gap-3">
+    <button class="btn btn-p" onclick="openSchedule()">＋ Tạo lịch gửi</button>
+    <button class="btn btn-s" onclick="loadSchedules()">↻</button>
+    <div class="text-xs text-slate-500 flex-1 min-w-[280px]">
+      Tự gửi mẫu tin soạn sẵn vào các nhóm theo chu kỳ, chạy cả ngày đêm (không cần AI, không cần duyệt). Tin được gửi bằng
+      <b>tài khoản phụ trách của từng nhóm</b>, vẫn tuân thủ giãn cách, Slow Mode, giới hạn/ngày và tự ngắt khi Telegram báo giới hạn.
+      <span class="text-amber-700">Chỉ nên dùng cho nhóm của bạn hoặc nhóm được admin cho phép đăng, gửi lặp lại vào nhóm người khác rất dễ bị khoá tài khoản.</span>
+    </div>
+  </div>
+  <div id="schRows" class="space-y-3"></div>
+</section>
+
 <!-- ================= LOGS ================= -->
 <section id="tab-logs" class="tab hidden">
   <div class="flex gap-2 mb-2 items-center flex-wrap">
@@ -285,6 +300,7 @@
         <label>Giới hạn tin/ngày mỗi tài khoản<input data-key="ACCOUNT_DAILY_LIMIT" type="number" class="inp w-full"></label>
         <label>Giới hạn tin/ngày mỗi nhóm<input data-key="GROUP_DAILY_LIMIT" type="number" class="inp w-full"></label>
         <label>Giãn cách giữa 2 tin của 1 TK (giây)<input data-key="ACCOUNT_SEND_GAP_SECONDS" type="number" class="inp w-full"></label>
+        <label>Lịch gửi: tối đa tin/ngày mỗi TK (0 = không giới hạn)<input data-key="SCHEDULE_ACCOUNT_DAILY_LIMIT" type="number" min="0" class="inp w-full"></label>
         <label>Bản nháp hết hạn sau (giờ)<input data-key="DRAFT_EXPIRE_HOURS" type="number" class="inp w-full"></label>
         <label>Typing tối thiểu (giây)<input data-key="TYPING_MIN_SECONDS" type="number" step="0.5" class="inp w-full"></label>
         <label>Typing tối đa (giây)<input data-key="TYPING_MAX_SECONDS" type="number" step="0.5" class="inp w-full"></label>
@@ -483,7 +499,7 @@ function showTab(name) {
   CURRENT_TAB = name;
   $$('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
-  ({dashboard: () => { loadStats(); loadCharts(); }, drafts: () => { loadCanned(); loadDrafts(); }, accounts: loadAccounts, proxies: loadProxies, groups: loadGroups, logs: () => loadLogs(true), settings: loadSettings}[name] || (()=>{}))();
+  ({dashboard: () => { loadStats(); loadCharts(); }, drafts: () => { loadCanned(); loadDrafts(); }, accounts: loadAccounts, proxies: loadProxies, groups: loadGroups, schedules: loadSchedules, logs: () => loadLogs(true), settings: loadSettings}[name] || (()=>{}))();
 }
 
 /* ---------------- websocket ---------------- */
@@ -512,6 +528,8 @@ function handleEvent(type, data) {
     if (CURRENT_TAB === 'accounts') debounce('accounts', loadAccounts);
   } else if (type === 'group') {
     if (CURRENT_TAB === 'groups') debounce('groups', loadGroups);
+  } else if (type === 'schedule') {
+    if (CURRENT_TAB === 'schedules') debounce('schedules', loadSchedules, 1000);
   } else if (type === 'stats') {
     loadStats();
   }
@@ -1044,6 +1062,86 @@ async function loadCharts() {
 function exportLogs() {
   const q = new URLSearchParams({ level: $('#logLevel').value, event: $('#logEvent').value });
   window.open('/api/logs/export?' + q, '_blank');
+}
+
+/* ---------------- lịch gửi ---------------- */
+let SCHEDULES = [];
+async function loadSchedules() {
+  if (!GROUPS.length) { const g = await act(() => api('GET', '/api/groups')); if (g) GROUPS = g; }
+  const rows = await act(() => api('GET', '/api/schedules'));
+  if (!rows) return;
+  SCHEDULES = rows;
+  $('#schRows').innerHTML = rows.map(p => `
+    <div class="bg-white rounded-lg shadow p-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="w-4 h-4" ${p.enabled ? 'checked' : ''} onchange="toggleSchedule(${p.id}, this)">
+          <b class="text-base" data-no-i18n>${esc(p.name)}</b></label>
+        ${p.enabled ? badge(T('ĐANG CHẠY'), 'bg-green-100 text-green-700') : badge(T('TẠM DỪNG'), 'bg-slate-200 text-slate-600')}
+        <span class="text-xs text-slate-600">${T('{0} mẫu tin · mỗi nhóm {1}–{2} phút/lần · tối đa {3} tin/nhóm/ngày', p.template_count, p.interval_min, p.interval_max, p.daily_limit || '∞')} · ${p.respect_hours ? T('theo Giờ hoạt động') : '24/24'}</span>
+        <span class="text-xs text-slate-600">${T('Hôm nay đã gửi: {0} · Tổng: {1}', p.sent_today, p.sent_total)}</span>
+        <div class="ml-auto flex gap-2">
+          <button class="btn btn-s btn-xs" onclick="runScheduleNow(${p.id})">⚡ Gửi ngay 1 lượt</button>
+          <button class="btn btn-s btn-xs" onclick="openSchedule(${p.id})">✏️ Sửa</button>
+          <button class="btn btn-r btn-xs" onclick="deleteSchedule(${p.id})">Xoá</button>
+        </div>
+      </div>
+      <table class="tbl w-full text-xs mt-2"><thead><tr class="text-left"><th>Nhóm</th><th>Hôm nay</th><th>Lần gửi kế tiếp</th><th>Trạng thái</th></tr></thead><tbody>
+        ${p.targets.map(t => `<tr><td data-no-i18n>${esc(t.group_title || ('#' + t.group_id))}</td><td>${t.sent_today}${p.daily_limit ? ' / ' + p.daily_limit : ''}</td>
+          <td>${p.enabled ? esc(t.next_run_at || '—') : '<span class="text-slate-400">—</span>'}</td><td class="text-slate-600">${esc(t.last_status || '')}</td></tr>`).join('')}
+      </tbody></table>
+    </div>`).join('') || `<div class="bg-white rounded-lg shadow p-6 text-center text-slate-500">${T('Chưa có lịch gửi nào. Bấm «＋ Tạo lịch gửi» để bắt đầu.')}</div>`;
+}
+function openSchedule(id) {
+  const p = SCHEDULES.find(x => x.id === id) || {name: '', templates: '', interval_min: 120, interval_max: 180, daily_limit: 6, respect_hours: 0, enabled: 1, targets: []};
+  const chosen = new Set((p.targets || []).map(t => t.group_id));
+  const groups = GROUPS.map(g => `<label class="flex items-center gap-2 py-0.5"><input type="checkbox" class="schGroup" value="${g.id}" ${chosen.has(g.id) ? 'checked' : ''}>
+      <span data-no-i18n>${esc(g.title || g.chat_ref)}</span>${g.can_send_messages ? '' : ' <span class="text-red-600 text-[11px]">(' + T('không gửi được') + ')</span>'}</label>`).join('')
+    || `<div class="text-slate-500">${T('Chưa có nhóm nào, hãy thêm nhóm ở tab Nhóm trước.')}</div>`;
+  openModal(`
+    <div class="text-lg font-bold mb-2">${id ? T('Sửa lịch gửi') : T('Tạo lịch gửi')}</div>
+    <label class="block text-sm">Tên lịch<input id="schName" class="inp w-full" value="${esc(p.name)}" placeholder="VD: Thông báo khuyến mãi"></label>
+    <label class="block text-sm mt-2">Mẫu tin nhắn
+      <textarea id="schTpl" class="inp w-full h-40 font-mono" placeholder="Mẫu 1...&#10;---&#10;Mẫu 2...">${esc(p.templates)}</textarea></label>
+    <div class="text-xs text-slate-500">Nhiều mẫu: ngăn cách bằng một dòng chỉ có <b>---</b>. Mỗi lần gửi chọn ngẫu nhiên 1 mẫu (không lặp lại mẫu vừa gửi).
+      Có thể viết <b data-no-i18n>{Chào|Xin chào|Hello}</b> để tự đổi từ ngẫu nhiên mỗi lần.</div>
+    <div class="grid grid-cols-3 gap-2 mt-2 text-sm">
+      <label>Chu kỳ từ (phút)<input id="schMin" type="number" min="10" class="inp w-full" value="${p.interval_min}"></label>
+      <label>đến (phút)<input id="schMax" type="number" min="10" class="inp w-full" value="${p.interval_max}"></label>
+      <label>Tối đa tin/nhóm/ngày (0 = không giới hạn)<input id="schLimit" type="number" min="0" class="inp w-full" value="${p.daily_limit}"></label>
+    </div>
+    <div class="flex flex-wrap gap-4 mt-2 text-sm">
+      <label class="flex items-center gap-2"><input type="checkbox" id="schHours" ${p.respect_hours ? 'checked' : ''}> Chỉ gửi trong Giờ hoạt động (bỏ tích = gửi 24/24)</label>
+      <label class="flex items-center gap-2"><input type="checkbox" id="schOn" ${p.enabled ? 'checked' : ''}> Bật ngay</label>
+    </div>
+    <div class="text-sm mt-3 font-semibold">Gửi vào các nhóm
+      <button class="btn btn-s btn-xs ml-2" onclick="schSelectAll(true)">Chọn tất cả</button>
+      <button class="btn btn-s btn-xs" onclick="schSelectAll(false)">Bỏ chọn</button></div>
+    <div class="border rounded p-2 max-h-48 overflow-auto text-sm mt-1">${groups}</div>
+    <div class="flex gap-2 justify-end mt-3">
+      <button class="btn btn-s" onclick="closeModal()">Huỷ</button>
+      <button class="btn btn-p" onclick="saveSchedule(${id || 0})">💾 Lưu</button>
+    </div>`);
+}
+function schSelectAll(v) { $$('.schGroup').forEach(c => { c.checked = v; }); }
+async function saveSchedule(id) {
+  const body = {name: $('#schName').value, templates: $('#schTpl').value,
+    interval_min: parseInt($('#schMin').value || '0'), interval_max: parseInt($('#schMax').value || '0'),
+    daily_limit: parseInt($('#schLimit').value || '0'), respect_hours: $('#schHours').checked, enabled: $('#schOn').checked,
+    group_ids: $$('.schGroup').filter(c => c.checked).map(c => parseInt(c.value))};
+  const ok = await act(() => id ? api('PUT', `/api/schedules/${id}`, body) : api('POST', '/api/schedules', body), 'Đã lưu lịch gửi');
+  if (ok) { closeModal(); loadSchedules(); }
+}
+async function toggleSchedule(id, el) {
+  if (el.checked && !confirm('Bật lịch gửi? Tin sẽ tự gửi vào các nhóm đã chọn theo chu kỳ, cả ngày lẫn đêm nếu không giới hạn giờ.')) { el.checked = false; return; }
+  await act(() => api('POST', `/api/schedules/${id}/toggle`, {enabled: el.checked}), el.checked ? 'Đã bật lịch gửi' : 'Đã tạm dừng lịch gửi');
+  loadSchedules();
+}
+async function runScheduleNow(id) {
+  if (await act(() => api('POST', `/api/schedules/${id}/run-now`), 'Đã đưa các nhóm vào hàng chờ gửi (vẫn giãn cách giữa các tin)')) loadSchedules();
+}
+async function deleteSchedule(id) {
+  if (!confirm('Xoá lịch gửi này?')) return;
+  if (await act(() => api('DELETE', `/api/schedules/${id}`), 'Đã xoá lịch gửi')) loadSchedules();
 }
 
 /* ---------------- canned replies ---------------- */
