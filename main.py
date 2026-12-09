@@ -372,6 +372,7 @@ class AccountUpdatePayload(BaseModel):
     daily_limit: Optional[int] = None
     enabled: Optional[bool] = None
     dm_autoreply: Optional[bool] = None
+    dm_templates: Optional[str] = None  # kịch bản tự trả lời riêng; "" = dùng mẫu chung
     set_proxy: bool = False
 
 
@@ -600,7 +601,7 @@ async def test_proxy(proxy_id: int) -> dict[str, Any]:
 ACCOUNT_SELECT = """
 SELECT a.id, a.session_name, a.phone, a.api_id, a.proxy_id, a.tg_user_id, a.first_name, a.last_name,
        a.username, a.bio, a.status, a.status_detail, a.spam_status, a.spam_detail, a.daily_limit, a.enabled,
-       a.paused_until, a.pause_reason, a.last_checked, a.created_at, a.dm_autoreply,
+       a.paused_until, a.pause_reason, a.last_checked, a.created_at, a.dm_autoreply, a.dm_templates,
        (SELECT COUNT(*) FROM dm_replies r WHERE r.account_id=a.id AND r.status='SENT'
           AND substr(r.created_at,1,10)=?) AS dm_today,
        p.name AS proxy_name, p.proxy_type AS proxy_type,
@@ -752,6 +753,8 @@ async def update_account(account_id: int, p: AccountUpdatePayload) -> dict[str, 
         fields["enabled"] = 1 if p.enabled else 0
     if p.dm_autoreply is not None:
         fields["dm_autoreply"] = 1 if p.dm_autoreply else 0
+    if p.dm_templates is not None:
+        fields["dm_templates"] = p.dm_templates.strip()[:20000] or None
     if fields:
         await db.update_fields("accounts", account_id, fields)
     await hub.broadcast("account", {"id": account_id})
@@ -1195,8 +1198,9 @@ async def dm_save_settings(payload: dict[str, Any]) -> dict[str, Any]:
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"{key} phải là số nguyên không âm") from exc
     if values.get("DM_AUTOREPLY_ENABLED") == "1" and not split_templates(
-            values.get("DM_TEMPLATES", await db.get_setting("DM_TEMPLATES"))):
-        raise ValueError("Nhập ít nhất 1 mẫu tin trả lời trước khi bật")
+            values.get("DM_TEMPLATES", await db.get_setting("DM_TEMPLATES"))) and not await db.fetchval(
+            "SELECT COUNT(*) FROM accounts WHERE TRIM(COALESCE(dm_templates, '')) <> ''", (), 0):
+        raise ValueError("Nhập ít nhất 1 mẫu tin trả lời (mẫu chung hoặc kịch bản riêng của tài khoản) trước khi bật")
     await db.set_settings(values)
     state.dm.wake()
     return {"ok": True}
@@ -1213,34 +1217,41 @@ def _schedule_fields(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         lo = int(payload.get("interval_min") or 120)
         hi = int(payload.get("interval_max") or lo)
+        glo = int(payload.get("gap_min") or 60)
+        ghi = int(payload.get("gap_max") or glo)
         limit = int(payload.get("daily_limit") if payload.get("daily_limit") not in (None, "") else 6)
     except (TypeError, ValueError):
-        raise ValueError("Chu kỳ / giới hạn phải là số")
+        raise ValueError("Thời gian / giới hạn phải là số")
     if lo < 10:
-        raise ValueError("Chu kỳ tối thiểu là 10 phút để tránh bị Telegram coi là spam")
+        raise ValueError("Nghỉ giữa các vòng tối thiểu 10 phút để tránh bị Telegram coi là spam")
+    if glo < 15:
+        raise ValueError("Giãn cách giữa các nhóm tối thiểu 15 giây")
     return {
         "name": name[:120], "templates": templates[:20000],
         "interval_min": lo, "interval_max": max(lo, hi), "daily_limit": max(0, limit),
+        "gap_min": glo, "gap_max": max(glo, ghi),
         "respect_hours": 1 if payload.get("respect_hours") else 0,
         "enabled": 1 if payload.get("enabled") else 0,
+        "account_id": int(payload["account_id"]) if str(payload.get("account_id") or "").isdigit() else None,
     }
 
 
-async def _schedule_set_targets(post_id: int, group_ids: list[Any]) -> None:
+async def _schedule_set_targets(post_id: int, group_ids: list[Any], account_id: int | None = None) -> None:
     ids = {int(g) for g in group_ids or [] if str(g).strip().lstrip("-").isdigit()}
+    if account_id:
+        # Lịch chạy riêng 1 tài khoản: chỉ giữ các nhóm mà tài khoản đó đang phụ trách.
+        own = {r["id"] for r in await db.fetchall("SELECT id FROM groups WHERE account_id=?", (account_id,))}
+        ids &= own
     if not ids:
-        raise ValueError("Chọn ít nhất 1 nhóm nhận tin")
+        raise ValueError("Chọn ít nhất 1 nhóm nhận tin" + (" thuộc tài khoản đã chọn" if account_id else ""))
     current = {r["group_id"] for r in await db.fetchall(
         "SELECT group_id FROM scheduled_targets WHERE post_id=?", (post_id,))}
     for gid in current - ids:
         await db.update("DELETE FROM scheduled_targets WHERE post_id=? AND group_id=?", (post_id, gid))
-    import random as _r
     for gid in ids - current:
         if await db.fetchone("SELECT id FROM groups WHERE id=?", (gid,)):
-            # Rải mốc gửi đầu tiên 1–10 phút để các nhóm không gửi dồn cùng lúc.
-            await db.insert(
-                "INSERT INTO scheduled_targets(post_id, group_id, next_run_at) VALUES (?,?,?)",
-                (post_id, gid, shift_str(_r.uniform(60, 600))))
+            # Nhóm mới vào hàng chờ của vòng hiện tại, gửi lần lượt theo giãn cách giữa các nhóm.
+            await db.insert("INSERT INTO scheduled_targets(post_id, group_id) VALUES (?,?)", (post_id, gid))
 
 
 @app.get("/api/schedules")
@@ -1251,12 +1262,14 @@ async def list_schedules() -> list[dict[str, Any]]:
         p["template_count"] = len(split_templates(p["templates"]))
         p["targets"] = await db.fetchall(
             """
-            SELECT t.group_id, t.next_run_at, t.last_status, g.title AS group_title,
+            SELECT t.group_id, t.next_run_at, t.last_status, g.title AS group_title, g.account_id,
+                   (COALESCE(t.done_round, 0) >= ?) AS round_done,
                    (SELECT COUNT(*) FROM scheduled_sends s WHERE s.post_id=t.post_id AND s.group_id=t.group_id
                       AND substr(s.sent_at,1,10)=?) AS sent_today
             FROM scheduled_targets t LEFT JOIN groups g ON g.id=t.group_id
-            WHERE t.post_id=? ORDER BY g.title COLLATE NOCASE
-            """, (today, p["id"]))
+            WHERE t.post_id=? ORDER BY t.group_id
+            """, (p["round_no"], today, p["id"]))
+        p["round_sent"] = sum(1 for t in p["targets"] if t["round_done"])
         p["sent_today"] = sum(int(t["sent_today"] or 0) for t in p["targets"])
         p["sent_total"] = int(await db.fetchval(
             "SELECT COUNT(*) FROM scheduled_sends WHERE post_id=?", (p["id"],), 0))
@@ -1266,14 +1279,20 @@ async def list_schedules() -> list[dict[str, Any]]:
 @app.post("/api/schedules")
 async def add_schedule(payload: dict[str, Any]) -> dict[str, Any]:
     f = _schedule_fields(payload)
+    if f["account_id"] and not await db.fetchone("SELECT id FROM accounts WHERE id=?", (f["account_id"],)):
+        raise ValueError("Tài khoản không tồn tại")
     if not payload.get("group_ids"):
         raise ValueError("Chọn ít nhất 1 nhóm nhận tin")
     pid = await db.insert(
-        "INSERT INTO scheduled_posts(name, templates, interval_min, interval_max, daily_limit, respect_hours, enabled, created_at) "
-        "VALUES (?,?,?,?,?,?,?,?)",
-        (f["name"], f["templates"], f["interval_min"], f["interval_max"], f["daily_limit"],
-         f["respect_hours"], f["enabled"], now_str()))
-    await _schedule_set_targets(pid, payload.get("group_ids"))
+        "INSERT INTO scheduled_posts(name, templates, interval_min, interval_max, gap_min, gap_max, daily_limit, "
+        "respect_hours, enabled, account_id, next_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (f["name"], f["templates"], f["interval_min"], f["interval_max"], f["gap_min"], f["gap_max"], f["daily_limit"],
+         f["respect_hours"], f["enabled"], f["account_id"], shift_str(30), now_str()))
+    try:
+        await _schedule_set_targets(pid, payload.get("group_ids"), f["account_id"])
+    except ValueError:
+        await db.update("DELETE FROM scheduled_posts WHERE id=?", (pid,))
+        raise
     await log_activity(db, "SCHEDULED", status="CREATED", detail=f"Tạo lịch gửi «{f['name']}»")
     state.scheduler.wake()
     return {"id": pid}
@@ -1284,8 +1303,8 @@ async def update_schedule(post_id: int, payload: dict[str, Any]) -> dict[str, An
     if not await db.fetchone("SELECT id FROM scheduled_posts WHERE id=?", (post_id,)):
         raise HTTPException(404, "Lịch gửi không tồn tại")
     f = _schedule_fields(payload)
+    await _schedule_set_targets(post_id, payload.get("group_ids"), f["account_id"])
     await db.update_fields("scheduled_posts", post_id, f)
-    await _schedule_set_targets(post_id, payload.get("group_ids"))
     state.scheduler.wake()
     return {"ok": True}
 
@@ -1304,8 +1323,10 @@ async def toggle_schedule(post_id: int, payload: dict[str, Any]) -> dict[str, An
 
 @app.post("/api/schedules/{post_id}/run-now")
 async def run_schedule_now(post_id: int) -> dict[str, Any]:
-    """Đưa mọi nhóm của lịch về hàng chờ ngay (vẫn tuân thủ giãn cách, Slow Mode, giới hạn/ngày)."""
-    n = await db.update("UPDATE scheduled_targets SET next_run_at=? WHERE post_id=?", (now_str(), post_id))
+    """Bắt đầu gửi ngay nhóm kế tiếp của vòng hiện tại (vẫn tuân thủ giãn cách, Slow Mode, giới hạn/ngày)."""
+    if not await db.update("UPDATE scheduled_posts SET next_at=? WHERE id=?", (now_str(), post_id)):
+        raise HTTPException(404, "Lịch gửi không tồn tại")
+    n = await db.update("UPDATE scheduled_targets SET next_run_at=NULL WHERE post_id=?", (post_id,))
     state.scheduler.wake()
     return {"ok": True, "targets": n}
 

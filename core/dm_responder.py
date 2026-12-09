@@ -162,7 +162,8 @@ class DMResponder:
         ok, _ = account_ready(account)
         if not ok or not account.get("dm_autoreply"):
             return 0
-        raw = await self.db.get_setting("DM_TEMPLATES")
+        # Kịch bản riêng của tài khoản (nếu có) được ưu tiên hơn mẫu chung.
+        raw = (account.get("dm_templates") or "").strip() or await self.db.get_setting("DM_TEMPLATES")
         use_lang = await self.db.get_bool("DM_LANG_TEMPLATES")
         blocks = split_lang_templates(raw) if use_lang else {"": (raw or "").strip()}
         blocks = {k: split_templates(v) for k, v in blocks.items()}

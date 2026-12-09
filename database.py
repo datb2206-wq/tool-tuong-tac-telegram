@@ -275,11 +275,16 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     name          TEXT NOT NULL,
     templates     TEXT NOT NULL,                 -- nhiều mẫu, ngăn cách bằng dòng '---'
-    interval_min  INTEGER NOT NULL DEFAULT 120,  -- phút
+    interval_min  INTEGER NOT NULL DEFAULT 120,  -- phút nghỉ sau khi gửi xong 1 vòng
     interval_max  INTEGER NOT NULL DEFAULT 180,  -- phút
+    gap_min       INTEGER NOT NULL DEFAULT 60,   -- giây nghỉ giữa 2 nhóm trong 1 vòng
+    gap_max       INTEGER NOT NULL DEFAULT 120,
+    round_no      INTEGER NOT NULL DEFAULT 1,    -- vòng hiện tại
+    next_at       TEXT,                          -- lúc được gửi nhóm kế tiếp / bắt đầu vòng mới
     daily_limit   INTEGER NOT NULL DEFAULT 6,    -- tối đa tin/ngày mỗi nhóm của lịch này
     respect_hours INTEGER NOT NULL DEFAULT 0,    -- 1 = chỉ gửi trong Giờ hoạt động; 0 = 24/24
     enabled       INTEGER NOT NULL DEFAULT 0,
+    account_id    INTEGER,                       -- NULL = mỗi nhóm dùng tài khoản phụ trách; có giá trị = chỉ chạy tài khoản này
     created_at    TEXT NOT NULL
 );
 
@@ -289,6 +294,7 @@ CREATE TABLE IF NOT EXISTS scheduled_targets (
     next_run_at   TEXT,
     last_index    INTEGER,
     last_status   TEXT,
+    done_round    INTEGER NOT NULL DEFAULT 0,    -- = round_no của lịch khi nhóm đã xong vòng đó
     PRIMARY KEY (post_id, group_id)
 );
 
@@ -369,6 +375,19 @@ class Database:
         for col in ("lang", "mode"):
             if col not in dm_cols:
                 await self._conn.execute(f"ALTER TABLE dm_replies ADD COLUMN {col} TEXT")
+        sp_cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(scheduled_posts)")}
+        if "account_id" not in sp_cols:
+            await self._conn.execute("ALTER TABLE scheduled_posts ADD COLUMN account_id INTEGER")
+        for col, ddl in (("gap_min", "INTEGER NOT NULL DEFAULT 60"), ("gap_max", "INTEGER NOT NULL DEFAULT 120"),
+                         ("round_no", "INTEGER NOT NULL DEFAULT 1"), ("next_at", "TEXT")):
+            if col not in sp_cols:
+                await self._conn.execute(f"ALTER TABLE scheduled_posts ADD COLUMN {col} {ddl}")
+        st_cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(scheduled_targets)")}
+        if "done_round" not in st_cols:
+            await self._conn.execute("ALTER TABLE scheduled_targets ADD COLUMN done_round INTEGER NOT NULL DEFAULT 0")
+        # Tự trả lời tin nhắn riêng: kịch bản riêng cho từng tài khoản (trống = dùng mẫu chung).
+        if "dm_templates" not in acc_cols:
+            await self._conn.execute("ALTER TABLE accounts ADD COLUMN dm_templates TEXT")
         await self._conn.commit()
 
         # Sinh AUTH_SECRET ngẫu nhiên lần đầu để ký cookie phiên đăng nhập.
@@ -417,7 +436,7 @@ class Database:
             return row[0] if row and row[0] is not None else default
 
     async def update_fields(self, table: str, row_id: int, fields: dict[str, Any]) -> int:
-        allowed_tables = {"accounts", "groups", "proxies", "draft_replies"}
+        allowed_tables = {"accounts", "groups", "proxies", "draft_replies", "scheduled_posts"}
         if table not in allowed_tables:
             raise ValueError(f"Bảng không hợp lệ: {table}")
         if not fields:

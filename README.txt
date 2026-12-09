@@ -335,8 +335,18 @@ Phần này KHÔNG dùng AI và KHÔNG cần duyệt.
 
 Cách tạo:
   1. Mở tab 📢 Lịch gửi -> bấm "＋ Tạo lịch gửi".
-  2. Tên lịch: đặt tên dễ nhớ, VD "Thông báo khuyến mãi".
-  3. Mẫu tin nhắn: gõ nội dung cần gửi. Muốn có nhiều mẫu thì ngăn
+  2. ① Tên lịch: đặt tên dễ nhớ, VD "Thông báo khuyến mãi".
+  3. ② Tài khoản gửi:
+       - Chọn 1 tài khoản cụ thể (👤) = lịch này CHỈ chạy tài khoản đó.
+         Danh sách nhóm bên dưới tự lọc, chỉ còn các nhóm tài khoản đó
+         đang phụ trách.
+       - "👥 Tất cả tài khoản" = mỗi nhóm gửi bằng tài khoản phụ trách
+         của nhóm đó (chọn ở tab Nhóm).
+     Muốn mỗi tài khoản chạy nội dung riêng: tạo mỗi tài khoản 1 lịch.
+  4. ③ Tick các nhóm muốn gửi. Có ô "Tìm nhóm..." và nút Chọn tất cả /
+     Bỏ chọn. Nhóm ghi "(không gửi được)" là tài khoản đang bị cấm chat
+     ở đó.
+  5. ④ Mẫu tin nhắn: gõ nội dung cần gửi. Muốn có nhiều mẫu thì ngăn
      cách bằng một dòng chỉ có 3 dấu gạch: ---
      Ví dụ:
          Chào cả nhà, hôm nay shop giảm 20% ...
@@ -346,23 +356,38 @@ Cách tạo:
      mẫu vừa gửi ở nhóm đó.
      Mẹo: viết {Chào|Xin chào|Hello} cả nhà -> mỗi lần phần mềm tự
      chọn ngẫu nhiên 1 từ trong ngoặc, tin nhắn đỡ bị trùng lặp.
-  4. Chu kỳ từ ... đến ... (phút): mỗi nhóm sẽ được gửi 1 tin sau một
-     khoảng ngẫu nhiên trong khoảng này. Tối thiểu 10 phút.
-     Khuyên dùng: 120 - 180 phút (2-3 tiếng một lần).
-  5. Tối đa tin/nhóm/ngày: đủ số này thì nhóm đó nghỉ tới ngày mai.
-     0 = không giới hạn (không khuyến khích).
-  6. "Chỉ gửi trong Giờ hoạt động": tick = chỉ gửi trong khung giờ đặt
-     ở tab Cài đặt. BỎ TICK = gửi 24/24.
-  7. Tick các nhóm muốn gửi (có nút Chọn tất cả / Bỏ chọn).
-     Nhóm ghi "(không gửi được)" là tài khoản đang bị cấm chat ở đó.
+  6. ⑤ Thời gian gửi (phần mềm gửi theo VÒNG):
+       - "Nghỉ giữa 2 nhóm (giây)": gửi xong 1 nhóm thì chờ một khoảng
+         ngẫu nhiên trong ô này rồi mới gửi nhóm tiếp theo.
+         Mặc định 60 - 120 giây. Tối thiểu 15 giây.
+       - "Gửi xong 1 vòng thì nghỉ (phút) rồi gửi lại": gửi hết các nhóm
+         trong danh sách = xong 1 vòng; nghỉ một khoảng ngẫu nhiên trong
+         ô này rồi bắt đầu vòng mới. Mặc định 120 - 180 phút. Tối thiểu
+         10 phút.
+     Ví dụ 10 nhóm, nghỉ 60-120 giây giữa các nhóm, nghỉ 120 phút giữa
+     các vòng: mất khoảng 15 phút để gửi hết 10 nhóm, nghỉ 2 tiếng, rồi
+     gửi lại từ nhóm đầu.
+     Nhóm bị lỗi / không gửi được / đã đủ tin hôm nay sẽ được bỏ qua
+     trong vòng đó, không làm kẹt cả vòng.
+  7. ⚙️ Tuỳ chọn nâng cao (đang thu gọn, mặc định đã an toàn, thường
+     KHÔNG cần mở):
+       - Tối đa tin/nhóm/ngày: đủ số này thì nhóm đó nghỉ tới ngày mai.
+         0 = không giới hạn (không khuyến khích).
+       - "Chỉ gửi trong Giờ hoạt động": tick = chỉ gửi trong khung giờ
+         đặt ở tab Cài đặt. BỎ TICK = gửi 24/24.
   8. Tick "Bật ngay" -> bấm 💾 Lưu.
 
-Tin được gửi bằng TÀI KHOẢN PHỤ TRÁCH của từng nhóm (chọn ở tab Nhóm).
-Lần gửi đầu tiên bắt đầu sau khoảng 1-10 phút, các nhóm được rải ra
-không gửi dồn cùng lúc.
+Ô lọc tài khoản cạnh nút ↻ ở đầu tab: chọn 1 tài khoản để chỉ xem các
+lịch của tài khoản đó (tiện khi chạy 30 tài khoản). Bảng của mỗi lịch
+có cột "Tài khoản gửi" cho biết nhóm nào gửi bằng tài khoản nào.
+Nếu sau này bạn chuyển nhóm sang tài khoản khác, lịch riêng của tài
+khoản cũ sẽ bỏ qua nhóm đó (trạng thái ghi rõ lý do).
+Lịch mới bắt đầu gửi sau khoảng 30 giây. Nút "⚡ Gửi ngay 1 lượt" =
+gửi ngay nhóm kế tiếp của vòng, không chờ.
 
-Theo dõi: mỗi lịch hiện bảng các nhóm với số tin đã gửi hôm nay, giờ
-gửi kế tiếp và trạng thái (Đã gửi lúc..., Giãn cách tài khoản: chờ...,
+Theo dõi: mỗi lịch hiện dòng "🔄 Vòng N: x/y nhóm" kèm giờ gửi nhóm
+kế tiếp (hoặc giờ bắt đầu vòng mới). Bảng các nhóm có số tin đã gửi
+hôm nay, cột "Vòng này" (✔ xong / ⏳ chờ) và trạng thái (Đã gửi lúc..., Giãn cách tài khoản: chờ...,
 Đã đủ X tin hôm nay...). Mọi lần gửi đều ghi vào tab 📜 Nhật ký.
 
 Các nút:
@@ -390,7 +415,7 @@ khoản trong nhóm rồi nhắn riêng để hỏi.
 
 Cách bật:
   1. Mở tab 💬 Tin nhắn riêng.
-  2. Ô "Mẫu tin trả lời": soạn nội dung. Có thể dùng:
+  2. Ô "Mẫu tin trả lời chung": soạn nội dung. Có thể dùng:
        {name}       -> tên người nhắn
        {username}   -> @username của người nhắn
        {Chào|Hi}    -> chọn ngẫu nhiên 1 từ
@@ -408,6 +433,17 @@ Cách bật:
   4. Tick "Bật" ở góc trên khung -> bấm "💾 Lưu cài đặt tin nhắn riêng".
   5. Tab 👤 Tài khoản: cột "DM hôm nay" có ô tick ở mỗi tài khoản (mặc
      định đều tick). Bỏ tick tài khoản nào KHÔNG muốn tự trả lời.
+
+Kịch bản riêng cho từng tài khoản (để nhiều tài khoản không gửi tin
+giống hệt nhau):
+  - Khung "👤 Kịch bản riêng từng tài khoản" ở bên phải tab 💬 Tin nhắn
+    riêng liệt kê mọi tài khoản. Có ô "Tìm tài khoản..." để tìm nhanh.
+  - Bấm "✏️ Soạn" ở tài khoản muốn đổi -> gõ kịch bản riêng -> 💾 Lưu.
+    Cách viết giống hệt mẫu chung ({name}, ---, {a|b}, khối [en]...).
+    Nút "📋 Chép mẫu chung vào để sửa" giúp lấy mẫu chung ra sửa nhanh.
+  - Tài khoản có kịch bản riêng hiện nhãn "Riêng"; tài khoản để trống
+    hiện "Dùng mẫu chung" và sẽ trả lời bằng ô "Mẫu tin trả lời chung"
+    bên trái. Muốn bỏ kịch bản riêng: bấm "Dùng mẫu chung" -> Lưu.
 
 Khách nước ngoài - trả lời đúng ngôn ngữ người nhắn (2 cách, dùng
 được cùng lúc):

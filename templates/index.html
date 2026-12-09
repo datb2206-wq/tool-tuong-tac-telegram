@@ -288,9 +288,10 @@
   <div class="bg-white rounded-lg shadow p-3 mb-3 flex flex-wrap items-center gap-3">
     <button class="btn btn-p" onclick="openSchedule()">＋ Tạo lịch gửi</button>
     <button class="btn btn-s" onclick="loadSchedules()">↻</button>
+    <select id="schFilterAcc" class="inp" onchange="renderSchedules()" data-no-i18n></select>
     <div class="text-xs text-slate-500 flex-1 min-w-[280px]">
-      Tự gửi mẫu tin soạn sẵn vào các nhóm theo chu kỳ, chạy cả ngày đêm (không cần AI, không cần duyệt). Tin được gửi bằng
-      <b>tài khoản phụ trách của từng nhóm</b>, vẫn tuân thủ giãn cách, Slow Mode, giới hạn/ngày và tự ngắt khi Telegram báo giới hạn.
+      Tự gửi mẫu tin soạn sẵn vào các nhóm theo chu kỳ, chạy cả ngày đêm. Mỗi lịch có thể <b>chạy riêng 1 tài khoản</b> hoặc tất cả tài khoản;
+      vẫn tuân thủ giãn cách, Slow Mode, giới hạn/ngày và tự ngắt khi Telegram báo giới hạn.
       <span class="text-amber-700">Chỉ nên dùng cho nhóm của bạn hoặc nhóm được admin cho phép đăng, gửi lặp lại vào nhóm người khác rất dễ bị khoá tài khoản.</span>
     </div>
   </div>
@@ -307,7 +308,7 @@
       </div>
       <div class="text-xs text-slate-500">Khi có người nhắn riêng cho tài khoản Telegram của bạn, phần mềm tự trả lời bằng mẫu tin bên dưới.
         Áp dụng cho các tài khoản đã tích cột "DM" ở tab Tài khoản. Mỗi người chỉ được trả lời 1 lần trong khoảng thời gian chờ.</div>
-      <label class="block">Mẫu tin trả lời
+      <label class="block">Mẫu tin trả lời chung <span class="text-xs text-slate-500">(dùng cho tài khoản chưa có kịch bản riêng ở khung bên phải)</span>
         <textarea data-dkey="DM_TEMPLATES" class="inp w-full h-40 font-mono" placeholder="Chào {name}, cảm ơn bạn đã nhắn tin! Mình sẽ phản hồi sớm nhất.&#10;---&#10;{Xin chào|Hi} {name}, ..."></textarea></label>
       <div class="text-xs text-slate-500">Nhiều mẫu: ngăn cách bằng một dòng <b>---</b> (chọn ngẫu nhiên). <b data-no-i18n>{name}</b> = tên người nhắn,
         <b data-no-i18n>{username}</b> = @username, <b data-no-i18n>{a|b|c}</b> = chọn ngẫu nhiên 1 từ.</div>
@@ -335,12 +336,24 @@ Hi {name}, thanks for your message!
       <label class="flex items-center gap-2"><input type="checkbox" data-dkey="DM_RESPECT_HOURS"> Chỉ trả lời trong Giờ hoạt động (bỏ tích = 24/24)</label>
       <button class="btn btn-p" onclick="saveDM(this)">💾 Lưu cài đặt tin nhắn riêng</button>
     </div>
+    <div class="space-y-3">
+    <div class="bg-white rounded-lg shadow p-4 text-sm">
+      <div class="flex flex-wrap items-center gap-2 mb-1"><b class="text-base">👤 Kịch bản riêng từng tài khoản</b>
+        <input id="dmAccSearch" class="inp ml-auto w-44" placeholder="Tìm tài khoản..." oninput="renderDMAccounts()"></div>
+      <div class="text-xs text-slate-500 mb-2">Mỗi tài khoản có thể có mẫu trả lời riêng để các tài khoản không gửi giống hệt nhau.
+        Tài khoản chưa soạn kịch bản riêng sẽ dùng mẫu chung bên trái.</div>
+      <div class="overflow-auto max-h-[32vh]">
+        <table class="tbl w-full text-xs"><thead><tr class="text-left"><th>Tài khoản</th><th>DM</th><th>Kịch bản</th><th></th></tr></thead>
+        <tbody id="dmAccRows"></tbody></table>
+      </div>
+    </div>
     <div class="bg-white rounded-lg shadow p-4">
       <div class="flex items-center mb-2"><b class="text-base">Đã tự trả lời gần đây</b><button class="btn btn-s btn-xs ml-auto" onclick="loadDM()">↻</button></div>
       <div class="overflow-auto max-h-[65vh]">
         <table class="tbl w-full text-xs"><thead><tr class="text-left"><th>Thời gian</th><th>Tài khoản</th><th>Người nhắn</th><th>Tin nhắn đến</th><th>Ngôn ngữ</th><th>Đã trả lời</th><th>Trạng thái</th></tr></thead>
         <tbody id="dmRows"></tbody></table>
       </div>
+    </div>
     </div>
   </div>
 </section>
@@ -1262,6 +1275,43 @@ async function loadDM() {
   const s = await act(() => api('GET', '/api/settings'));
   if (s) $$('[data-dkey]').forEach(el => { const v = s[el.dataset.dkey] ?? ''; if (el.type === 'checkbox') el.checked = ['1', 'true', 'on'].includes(String(v).toLowerCase()); else el.value = v; });
   loadDMRows();
+  const a = await act(() => api('GET', '/api/accounts'));
+  if (a) { ACCOUNTS = a; fillAccountSelects(); }
+  renderDMAccounts();
+}
+function renderDMAccounts() {
+  const q = ($('#dmAccSearch').value || '').trim().toLowerCase();
+  const list = ACCOUNTS.filter(a => !q || [a.phone, a.session_name, a.first_name, a.last_name, a.username].join(' ').toLowerCase().includes(q));
+  $('#dmAccRows').innerHTML = list.map(a => {
+    const own = (a.dm_templates || '').trim();
+    return `<tr><td data-no-i18n>${esc(accShort(a.id))}<div class="text-[11px] text-slate-500">${esc(a.phone || '')} · ${esc(a.status)}</div></td>
+      <td>${a.dm_autoreply ? '<span class="text-green-700">✔</span>' : '<span class="text-slate-400">✘</span>'}</td>
+      <td>${own ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">${T('Riêng')}</span> <span class="text-slate-500" data-no-i18n>${esc(own.slice(0, 50))}${own.length > 50 ? '…' : ''}</span>`
+        : `<span class="text-slate-500">${T('Dùng mẫu chung')}</span>`}</td>
+      <td><button class="btn btn-s btn-xs" onclick="openDMAccount(${a.id})">✏️ Soạn</button></td></tr>`;
+  }).join('') || `<tr><td colspan="4" class="text-center text-slate-500 p-3">${T('Chưa có tài khoản nào.')}</td></tr>`;
+}
+function openDMAccount(id) {
+  const a = ACCOUNTS.find(x => x.id === id);
+  if (!a) return;
+  openModal(`
+    <div class="text-lg font-bold mb-1">${T('Kịch bản trả lời riêng')} · <span data-no-i18n>${esc(accShort(id))}</span></div>
+    <div class="text-xs text-slate-500 mb-2">Để trống = dùng mẫu chung. Viết giống mẫu chung: nhiều mẫu ngăn cách bằng dòng <b>---</b>,
+      <b data-no-i18n>{name}</b>, <b data-no-i18n>{username}</b>, <b data-no-i18n>{a|b|c}</b>, khối <b data-no-i18n>[en]</b>, <b data-no-i18n>[zh]</b>... cho từng tiếng.</div>
+    <textarea id="dmAccTpl" class="inp w-full h-56 font-mono">${esc(a.dm_templates || '')}</textarea>
+    <div class="flex flex-wrap gap-2 justify-end mt-3">
+      <button class="btn btn-s mr-auto" onclick="$('#dmAccTpl').value = $('[data-dkey=DM_TEMPLATES]').value">📋 Chép mẫu chung vào để sửa</button>
+      <button class="btn btn-s" onclick="$('#dmAccTpl').value = ''">Dùng mẫu chung</button>
+      <button class="btn btn-s" onclick="closeModal()">Huỷ</button>
+      <button class="btn btn-p" onclick="saveDMAccount(${id})">💾 Lưu</button>
+    </div>`);
+}
+async function saveDMAccount(id) {
+  const v = $('#dmAccTpl').value;
+  if (await act(() => api('POST', `/api/accounts/${id}`, {dm_templates: v}), v.trim() ? 'Đã lưu kịch bản riêng' : 'Tài khoản sẽ dùng mẫu chung')) {
+    const a = ACCOUNTS.find(x => x.id === id); if (a) a.dm_templates = v.trim();
+    closeModal(); renderDMAccounts();
+  }
 }
 async function loadDMRows() {
   const rows = await act(() => api('GET', '/api/dm/replies'));
@@ -1286,68 +1336,131 @@ async function saveDM(btn) {
 
 /* ---------------- lịch gửi ---------------- */
 let SCHEDULES = [];
+function now_local() {
+  const d = new Date(), z = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
+}
+function accShort(id) {
+  const a = ACCOUNTS.find(x => x.id === id);
+  if (!a) return id ? '#' + id : '';
+  return '#' + a.id + ' ' + ([a.first_name, a.last_name].filter(Boolean).join(' ') || a.phone || a.session_name);
+}
 async function loadSchedules() {
   if (!GROUPS.length) { const g = await act(() => api('GET', '/api/groups')); if (g) GROUPS = g; }
+  if (!ACCOUNTS.length) { const a = await act(() => api('GET', '/api/accounts')); if (a) { ACCOUNTS = a; fillAccountSelects(); } }
   const rows = await act(() => api('GET', '/api/schedules'));
   if (!rows) return;
   SCHEDULES = rows;
+  const f = $('#schFilterAcc'), cur = f.value;
+  f.innerHTML = `<option value="">${T('Tất cả tài khoản')} (${rows.length})</option>` + ACCOUNTS.map(a => {
+    const n = rows.filter(p => p.account_id === a.id).length;
+    return `<option value="${a.id}">${esc(accShort(a.id))} (${n})</option>`;
+  }).join('');
+  f.value = cur;
+  renderSchedules();
+}
+function renderSchedules() {
+  const fa = parseInt($('#schFilterAcc').value || '0');
+  const rows = SCHEDULES.filter(p => !fa || p.account_id === fa);
   $('#schRows').innerHTML = rows.map(p => `
     <div class="bg-white rounded-lg shadow p-3">
       <div class="flex flex-wrap items-center gap-3">
         <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="w-4 h-4" ${p.enabled ? 'checked' : ''} onchange="toggleSchedule(${p.id}, this)">
           <b class="text-base" data-no-i18n>${esc(p.name)}</b></label>
         ${p.enabled ? badge(T('ĐANG CHẠY'), 'bg-green-100 text-green-700') : badge(T('TẠM DỪNG'), 'bg-slate-200 text-slate-600')}
-        <span class="text-xs text-slate-600">${T('{0} mẫu tin · mỗi nhóm {1}–{2} phút/lần · tối đa {3} tin/nhóm/ngày', p.template_count, p.interval_min, p.interval_max, p.daily_limit || '∞')} · ${p.respect_hours ? T('theo Giờ hoạt động') : '24/24'}</span>
+        ${p.account_id ? `<span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 text-xs font-medium">👤 <span data-no-i18n>${esc(accShort(p.account_id))}</span></span>`
+          : `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-xs">👥 ${T('Tất cả tài khoản')}</span>`}
+        <span class="text-xs text-slate-600">${T('{0} mẫu tin · nghỉ {1}–{2} giây giữa các nhóm · xong vòng nghỉ {3}–{4} phút', p.template_count, p.gap_min, p.gap_max, p.interval_min, p.interval_max)} · ${T('tối đa {0} tin/nhóm/ngày', p.daily_limit || '∞')} · ${p.respect_hours ? T('theo Giờ hoạt động') : '24/24'}</span>
         <span class="text-xs text-slate-600">${T('Hôm nay đã gửi: {0} · Tổng: {1}', p.sent_today, p.sent_total)}</span>
+        <span class="text-xs font-medium text-indigo-700">🔄 ${T('Vòng {0}: {1}/{2} nhóm', p.round_no, p.round_sent, p.targets.length)}${p.enabled && p.next_at ? ' · ' + (p.round_sent ? T('nhóm kế tiếp lúc {0}', p.next_at.slice(11, 19)) : T('bắt đầu lúc {0}', p.next_at.slice(5, 16))) : ''}</span>
         <div class="ml-auto flex gap-2">
           <button class="btn btn-s btn-xs" onclick="runScheduleNow(${p.id})">⚡ Gửi ngay 1 lượt</button>
           <button class="btn btn-s btn-xs" onclick="openSchedule(${p.id})">✏️ Sửa</button>
           <button class="btn btn-r btn-xs" onclick="deleteSchedule(${p.id})">Xoá</button>
         </div>
       </div>
-      <table class="tbl w-full text-xs mt-2"><thead><tr class="text-left"><th>Nhóm</th><th>Hôm nay</th><th>Lần gửi kế tiếp</th><th>Trạng thái</th></tr></thead><tbody>
-        ${p.targets.map(t => `<tr><td data-no-i18n>${esc(t.group_title || ('#' + t.group_id))}</td><td>${t.sent_today}${p.daily_limit ? ' / ' + p.daily_limit : ''}</td>
-          <td>${p.enabled ? esc(t.next_run_at || '—') : '<span class="text-slate-400">—</span>'}</td><td class="text-slate-600">${esc(t.last_status || '')}</td></tr>`).join('')}
+      <table class="tbl w-full text-xs mt-2"><thead><tr class="text-left"><th>Nhóm</th><th>Tài khoản gửi</th><th>Hôm nay</th><th>Vòng này</th><th>Trạng thái</th></tr></thead><tbody>
+        ${p.targets.map(t => `<tr><td data-no-i18n>${esc(t.group_title || ('#' + t.group_id))}</td><td data-no-i18n>${esc(accShort(t.account_id) || '—')}</td><td>${t.sent_today}${p.daily_limit ? ' / ' + p.daily_limit : ''}</td>
+          <td>${t.round_done ? '<span class="text-green-700">✔ ' + T('xong') + '</span>' : '<span class="text-slate-500">⏳ ' + T('chờ') + (t.next_run_at && t.next_run_at > now_local() ? ' ' + esc(t.next_run_at.slice(11, 19)) : '') + '</span>'}</td><td class="text-slate-600">${esc(t.last_status || '')}</td></tr>`).join('')}
       </tbody></table>
     </div>`).join('') || `<div class="bg-white rounded-lg shadow p-6 text-center text-slate-500">${T('Chưa có lịch gửi nào. Bấm «＋ Tạo lịch gửi» để bắt đầu.')}</div>`;
 }
+let SCH_CHOSEN = new Set();
 function openSchedule(id, preselect) {
-  const p = SCHEDULES.find(x => x.id === id) || {name: '', templates: '', interval_min: 120, interval_max: 180, daily_limit: 6, respect_hours: 0, enabled: 1, targets: []};
-  const chosen = new Set(preselect || (p.targets || []).map(t => t.group_id));
-  const groups = GROUPS.map(g => `<label class="flex items-center gap-2 py-0.5"><input type="checkbox" class="schGroup" value="${g.id}" ${chosen.has(g.id) ? 'checked' : ''}>
-      <span data-no-i18n>${esc(g.title || g.chat_ref)}</span>${g.can_send_messages ? '' : ' <span class="text-red-600 text-[11px]">(' + T('không gửi được') + ')</span>'}</label>`).join('')
-    || `<div class="text-slate-500">${T('Chưa có nhóm nào, hãy thêm nhóm ở tab Nhóm trước.')}</div>`;
+  const p = SCHEDULES.find(x => x.id === id) || {name: '', templates: '', interval_min: 120, interval_max: 180, gap_min: 60, gap_max: 120, daily_limit: 6, respect_hours: 0, enabled: 1, account_id: null, targets: []};
+  SCH_CHOSEN = new Set(preselect || (p.targets || []).map(t => t.group_id));
+  let acc = p.account_id || '';
+  if (!id && preselect && preselect.length) {
+    // Chọn từ tab Nhóm: nếu mọi nhóm cùng 1 tài khoản thì tự chọn tài khoản đó.
+    const owners = new Set(GROUPS.filter(g => SCH_CHOSEN.has(g.id)).map(g => g.account_id));
+    if (owners.size === 1) acc = [...owners][0] || '';
+  }
+  if (!acc && !id && $('#schFilterAcc') && $('#schFilterAcc').value) acc = parseInt($('#schFilterAcc').value);
+  const accOpts = `<option value="">👥 ${T('Tất cả tài khoản (mỗi nhóm gửi bằng tài khoản phụ trách)')}</option>` + ACCOUNTS.map(a => {
+    const n = GROUPS.filter(g => g.account_id === a.id).length;
+    return `<option value="${a.id}" ${a.id === acc ? 'selected' : ''}>👤 ${esc(accShort(a.id))} · ${a.status} · ${T('{0} nhóm', n)}</option>`;
+  }).join('');
   openModal(`
     <div class="text-lg font-bold mb-2">${id ? T('Sửa lịch gửi') : T('Tạo lịch gửi')}</div>
-    <label class="block text-sm">Tên lịch<input id="schName" class="inp w-full" value="${esc(p.name)}" placeholder="VD: Thông báo khuyến mãi"></label>
-    <label class="block text-sm mt-2">Mẫu tin nhắn
-      <textarea id="schTpl" class="inp w-full h-40 font-mono" placeholder="Mẫu 1...&#10;---&#10;Mẫu 2...">${esc(p.templates)}</textarea></label>
-    <div class="text-xs text-slate-500">Nhiều mẫu: ngăn cách bằng một dòng chỉ có <b>---</b>. Mỗi lần gửi chọn ngẫu nhiên 1 mẫu (không lặp lại mẫu vừa gửi).
-      Có thể viết <b data-no-i18n>{Chào|Xin chào|Hello}</b> để tự đổi từ ngẫu nhiên mỗi lần.</div>
-    <div class="grid grid-cols-3 gap-2 mt-2 text-sm">
-      <label>Chu kỳ từ (phút)<input id="schMin" type="number" min="10" class="inp w-full" value="${p.interval_min}"></label>
-      <label>đến (phút)<input id="schMax" type="number" min="10" class="inp w-full" value="${p.interval_max}"></label>
-      <label>Tối đa tin/nhóm/ngày (0 = không giới hạn)<input id="schLimit" type="number" min="0" class="inp w-full" value="${p.daily_limit}"></label>
+    <div class="grid grid-cols-2 gap-2 text-sm">
+      <label class="block">① Tên lịch<input id="schName" class="inp w-full" value="${esc(p.name)}" placeholder="VD: Thông báo khuyến mãi"></label>
+      <label class="block">② Tài khoản gửi<select id="schAcc" class="inp w-full" onchange="schRenderGroups()" data-no-i18n>${accOpts}</select></label>
     </div>
-    <div class="flex flex-wrap gap-4 mt-2 text-sm">
-      <label class="flex items-center gap-2"><input type="checkbox" id="schHours" ${p.respect_hours ? 'checked' : ''}> Chỉ gửi trong Giờ hoạt động (bỏ tích = gửi 24/24)</label>
-      <label class="flex items-center gap-2"><input type="checkbox" id="schOn" ${p.enabled ? 'checked' : ''}> Bật ngay</label>
-    </div>
-    <div class="text-sm mt-3 font-semibold">Gửi vào các nhóm
-      <button class="btn btn-s btn-xs ml-2" onclick="schSelectAll(true)">Chọn tất cả</button>
+    <div class="text-sm mt-3 font-semibold flex flex-wrap items-center gap-2">③ Gửi vào các nhóm <span id="schCount" class="text-indigo-700"></span>
+      <input id="schSearch" class="inp flex-1 min-w-[120px] font-normal" placeholder="Tìm nhóm..." oninput="schRenderGroups()">
+      <button class="btn btn-s btn-xs" onclick="schSelectAll(true)">Chọn tất cả</button>
       <button class="btn btn-s btn-xs" onclick="schSelectAll(false)">Bỏ chọn</button></div>
-    <div class="border rounded p-2 max-h-48 overflow-auto text-sm mt-1">${groups}</div>
-    <div class="flex gap-2 justify-end mt-3">
+    <div id="schGroups" class="border rounded p-2 max-h-44 overflow-auto text-sm mt-1"></div>
+    <label class="block text-sm mt-3">④ Mẫu tin nhắn <span class="text-xs text-slate-500 font-normal">(${T('nhiều mẫu: ngăn cách bằng dòng')} <b>---</b>)</span>
+      <textarea id="schTpl" class="inp w-full h-28 font-mono" placeholder="Mẫu 1...&#10;---&#10;Mẫu 2...">${esc(p.templates)}</textarea></label>
+    <div class="text-sm mt-3 font-semibold">⑤ Thời gian gửi</div>
+    <div class="grid grid-cols-2 gap-2 text-sm mt-1 bg-amber-50 border border-amber-200 rounded p-2">
+      <div>Nghỉ giữa 2 nhóm (giây)
+        <div class="flex items-center gap-1"><input id="schGapMin" type="number" min="15" class="inp w-full" value="${p.gap_min}"> – <input id="schGapMax" type="number" min="15" class="inp w-full" value="${p.gap_max}"></div></div>
+      <div>Gửi xong 1 vòng thì nghỉ (phút) rồi gửi lại
+        <div class="flex items-center gap-1"><input id="schMin" type="number" min="10" class="inp w-full" value="${p.interval_min}"> – <input id="schMax" type="number" min="10" class="inp w-full" value="${p.interval_max}"></div></div>
+      <div class="col-span-2 text-xs text-slate-600">${T('Gửi lần lượt từng nhóm trong danh sách, mỗi nhóm cách nhau một khoảng ngẫu nhiên trong ô bên trái. Gửi hết các nhóm = xong 1 vòng, nghỉ theo ô bên phải rồi bắt đầu vòng mới.')}</div>
+    </div>
+    <details class="mt-2 text-sm border rounded p-2 bg-slate-50">
+      <summary class="cursor-pointer font-medium">⚙️ Tuỳ chọn nâng cao <span class="text-xs text-slate-500 font-normal">(${T('mặc định đã an toàn, không cần sửa')})</span></summary>
+      <label class="block mt-2">Tối đa tin/nhóm/ngày (0 = không giới hạn)<input id="schLimit" type="number" min="0" class="inp w-40 ml-2" value="${p.daily_limit}"></label>
+      <label class="flex items-center gap-2 mt-2"><input type="checkbox" id="schHours" ${p.respect_hours ? 'checked' : ''}> Chỉ gửi trong Giờ hoạt động (bỏ tích = gửi 24/24)</label>
+      <div class="text-xs text-slate-500 mt-1">Mỗi lần gửi chọn ngẫu nhiên 1 mẫu (không lặp lại mẫu vừa gửi).
+        Có thể viết <b data-no-i18n>{Chào|Xin chào|Hello}</b> để tự đổi từ ngẫu nhiên mỗi lần.</div>
+    </details>
+    <div class="flex items-center gap-2 justify-end mt-3">
+      <label class="flex items-center gap-2 text-sm mr-auto"><input type="checkbox" id="schOn" ${p.enabled ? 'checked' : ''}> Bật ngay</label>
       <button class="btn btn-s" onclick="closeModal()">Huỷ</button>
       <button class="btn btn-p" onclick="saveSchedule(${id || 0})">💾 Lưu</button>
     </div>`);
+  schRenderGroups();
 }
-function schSelectAll(v) { $$('.schGroup').forEach(c => { c.checked = v; }); }
+function schVisibleGroups() {
+  const acc = parseInt($('#schAcc').value || '0');
+  const q = ($('#schSearch').value || '').trim().toLowerCase();
+  return GROUPS.filter(g => (!acc || g.account_id === acc) && (!q || (g.title || g.chat_ref || '').toLowerCase().includes(q)));
+}
+function schRenderGroups() {
+  const acc = parseInt($('#schAcc').value || '0');
+  const list = schVisibleGroups();
+  $('#schGroups').innerHTML = list.map(g => `<label class="flex items-center gap-2 py-0.5"><input type="checkbox" class="schGroup" value="${g.id}" ${SCH_CHOSEN.has(g.id) ? 'checked' : ''} onchange="schPick(${g.id}, this.checked)">
+      <span data-no-i18n>${esc(g.title || g.chat_ref)}</span>${acc ? '' : ` <span class="text-[11px] text-slate-400" data-no-i18n>${esc(accShort(g.account_id) || T('chưa gán tài khoản'))}</span>`}${g.can_send_messages ? '' : ' <span class="text-red-600 text-[11px]">(' + T('không gửi được') + ')</span>'}</label>`).join('')
+    || `<div class="text-slate-500">${acc ? T('Tài khoản này chưa phụ trách nhóm nào. Gán nhóm cho tài khoản ở tab Nhóm.') : T('Chưa có nhóm nào, hãy thêm nhóm ở tab Nhóm trước.')}</div>`;
+  schUpdateCount();
+}
+function schPick(gid, v) { if (v) SCH_CHOSEN.add(gid); else SCH_CHOSEN.delete(gid); schUpdateCount(); }
+function schChosenIds() {
+  const acc = parseInt($('#schAcc').value || '0');
+  return GROUPS.filter(g => SCH_CHOSEN.has(g.id) && (!acc || g.account_id === acc)).map(g => g.id);
+}
+function schUpdateCount() { $('#schCount').textContent = T('(đã chọn {0})', schChosenIds().length); }
+function schSelectAll(v) { schVisibleGroups().forEach(g => { if (v) SCH_CHOSEN.add(g.id); else SCH_CHOSEN.delete(g.id); }); schRenderGroups(); }
 async function saveSchedule(id) {
   const body = {name: $('#schName').value, templates: $('#schTpl').value,
     interval_min: parseInt($('#schMin').value || '0'), interval_max: parseInt($('#schMax').value || '0'),
+    gap_min: parseInt($('#schGapMin').value || '0'), gap_max: parseInt($('#schGapMax').value || '0'),
     daily_limit: parseInt($('#schLimit').value || '0'), respect_hours: $('#schHours').checked, enabled: $('#schOn').checked,
-    group_ids: $$('.schGroup').filter(c => c.checked).map(c => parseInt(c.value))};
+    account_id: $('#schAcc').value ? parseInt($('#schAcc').value) : null, group_ids: schChosenIds()};
   const ok = await act(() => id ? api('PUT', `/api/schedules/${id}`, body) : api('POST', '/api/schedules', body), 'Đã lưu lịch gửi');
   if (ok) { closeModal(); loadSchedules(); }
 }

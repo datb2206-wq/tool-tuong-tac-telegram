@@ -1,8 +1,9 @@
-"""Lịch gửi: tự gửi mẫu tin soạn sẵn vào các nhóm theo chu kỳ (không qua AI/duyệt).
+"""Lịch gửi: tự gửi mẫu tin soạn sẵn vào các nhóm theo VÒNG (không qua AI/duyệt).
 
-Mỗi lịch (scheduled_posts) có nhiều mẫu tin và danh sách nhóm (scheduled_targets). Mỗi nhóm có
-mốc gửi kế tiếp riêng → các nhóm được rải đều, không gửi dồn cùng lúc. Tin được gửi bằng tài khoản
-phụ trách của nhóm, dùng chung các lớp an toàn với phần trả lời AI: giãn cách giữa các tin của tài
+Mỗi lịch (scheduled_posts) có nhiều mẫu tin và danh sách nhóm (scheduled_targets). Một vòng = gửi lần
+lượt từng nhóm, giữa 2 nhóm nghỉ gap_min–gap_max giây; gửi xong cả vòng thì nghỉ interval_min–interval_max
+phút rồi bắt đầu vòng mới (round_no + 1). Nhóm đã xong vòng hiện tại có done_round = round_no.
+Tin được gửi bằng tài khoản phụ trách của nhóm, dùng chung các lớp an toàn với phần trả lời AI: giãn cách giữa các tin của tài
 khoản, Slow Mode, giới hạn/ngày, Circuit Breaker (FloodWait/PeerFlood/bị cấm → tự ngắt).
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ from database import TIME_FMT, Database, now_str, shift_str, today_str
 
 logger = logging.getLogger("crm.scheduler")
 
+GAP_FLOOR = 15  # giây: giãn cách tối thiểu giữa 2 nhóm trong 1 vòng
 NETWORK_ERRORS: tuple[type[BaseException], ...] = (ConnectionError, OSError, asyncio.TimeoutError)
 _SPIN = re.compile(r"\{([^{}]*\|[^{}]*)\}")
 _SEP = re.compile(r"^\s*-{3,}\s*$", re.M)
@@ -46,12 +48,6 @@ def spin(text: str) -> str:
 
 def _later(minutes_lo: float, minutes_hi: float) -> str:
     return shift_str(random.uniform(minutes_lo, max(minutes_lo, minutes_hi)) * 60)
-
-
-def _tomorrow() -> str:
-    """Đầu ngày mai + lệch ngẫu nhiên 5–60 phút (giới hạn/ngày tính theo ngày dương lịch)."""
-    start = (datetime.now() + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    return (start + timedelta(minutes=random.uniform(5, 60))).strftime(TIME_FMT)
 
 
 class Scheduler:
@@ -85,35 +81,86 @@ class Scheduler:
 
     async def _loop(self) -> None:
         while not self._stop.is_set():
+            sleep_for = 30.0
             try:
-                due = await self.db.fetchall(
-                    """
-                    SELECT t.post_id, t.group_id, t.last_index FROM scheduled_targets t
-                    JOIN scheduled_posts p ON p.id = t.post_id
-                    WHERE p.enabled = 1 AND (t.next_run_at IS NULL OR t.next_run_at <= ?)
-                    ORDER BY COALESCE(t.next_run_at, '') ASC LIMIT 20
-                    """,
-                    (now_str(),),
-                )
-                for row in due:
+                posts = await self.db.fetchall(
+                    "SELECT * FROM scheduled_posts WHERE enabled = 1 AND (next_at IS NULL OR next_at <= ?) ORDER BY id",
+                    (now_str(),))
+                for post in posts:
                     if self._stop.is_set():
                         break
                     try:
-                        await self._process(row)
+                        await self._run_post(post)
                     except asyncio.CancelledError:
                         raise
-                    except Exception as exc:  # noqa: BLE001
-                        logger.exception("Lỗi lịch gửi %s/%s", row["post_id"], row["group_id"])
-                        await self._set(row, _later(15, 30), f"Lỗi: {exc!r}"[:200])
+                    except Exception:  # noqa: BLE001
+                        logger.exception("Lỗi lịch gửi %s", post["id"])
+                        await self._post_next(post["id"], _later(5, 10))
+                nxt = await self.db.fetchval(
+                    "SELECT MIN(COALESCE(next_at, '')) FROM scheduled_posts WHERE enabled = 1")
+                if nxt is not None:
+                    try:
+                        sleep_for = (datetime.strptime(nxt, TIME_FMT) - datetime.now()).total_seconds() if nxt else 0
+                    except ValueError:
+                        sleep_for = 30.0
+                sleep_for = min(30.0, max(1.0, sleep_for))
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
                 logger.exception("Lỗi vòng lịch gửi")
             try:
-                await asyncio.wait_for(self._wake.wait(), timeout=random.randint(20, 40))
+                await asyncio.wait_for(self._wake.wait(), timeout=sleep_for)
             except asyncio.TimeoutError:
                 pass
             self._wake.clear()
+
+    async def _post_next(self, post_id: int, next_at: str) -> None:
+        await self.db.update("UPDATE scheduled_posts SET next_at=? WHERE id=?", (next_at, post_id))
+
+    async def _run_post(self, post: dict[str, Any]) -> None:
+        """Xử lý 1 bước của lịch: gửi nhóm kế tiếp trong vòng, hoặc kết thúc vòng."""
+        if not split_templates(post["templates"]):
+            await self._post_next(post["id"], _later(30, 60))
+            return
+        rn = int(post.get("round_no") or 1)
+        pending = await self.db.fetchall(
+            "SELECT post_id, group_id, last_index, next_run_at FROM scheduled_targets "
+            "WHERE post_id=? AND COALESCE(done_round, 0) < ? ORDER BY group_id", (post["id"], rn))
+        if not pending:
+            # Xong vòng → nghỉ rồi bắt đầu vòng mới.
+            nxt = _later(post["interval_min"], post["interval_max"])
+            await self.db.update("UPDATE scheduled_posts SET round_no=?, next_at=? WHERE id=?", (rn + 1, nxt, post["id"]))
+            await log_activity(self.db, "SCHEDULED", status="ROUND_DONE",
+                               detail=f"Lịch «{post['name']}» xong vòng {rn}; vòng {rn + 1} bắt đầu lúc {nxt[11:16]}")
+            await hub.broadcast("schedule", {"id": post["id"]})
+            return
+        now = now_str()
+        due = [t for t in pending if not t["next_run_at"] or t["next_run_at"] <= now]
+        if not due:
+            await self._post_next(post["id"], min(t["next_run_at"] for t in pending))
+            return
+        row = due[0]
+        try:
+            outcome = await self._process(row, post)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Lỗi lịch gửi %s/%s", row["post_id"], row["group_id"])
+            await self._set(row, now, f"Lỗi: {exc!r}"[:200])
+            outcome = "skip"
+        if outcome in ("sent", "skip"):
+            await self.db.update(
+                "UPDATE scheduled_targets SET done_round=?, next_run_at=NULL WHERE post_id=? AND group_id=?",
+                (rn, row["post_id"], row["group_id"]))
+        if outcome == "sent":
+            lo = max(GAP_FLOOR, int(post.get("gap_min") or 60))
+            hi = max(lo, int(post.get("gap_max") or lo))
+            await self._post_next(post["id"], shift_str(random.uniform(lo, hi)))
+        elif outcome == "hours":
+            await self._post_next(post["id"], _later(10, 15))
+        else:
+            await self._post_next(post["id"], shift_str(random.uniform(1, 3)))
+        await hub.broadcast("schedule", {"id": post["id"]})
 
     async def _set(self, row: dict[str, Any], next_run_at: str, status: str, last_index: int | None = None) -> None:
         if last_index is None:
@@ -137,51 +184,51 @@ class Scheduler:
         return int(await self.db.fetchval(sql, params, 0))
 
     # ------------------------------------------------------------ một lượt
-    async def _process(self, row: dict[str, Any]) -> None:
-        post = await self.db.fetchone("SELECT * FROM scheduled_posts WHERE id=?", (row["post_id"],))
-        if not post or not post["enabled"]:
-            return
+    async def _process(self, row: dict[str, Any], post: dict[str, Any]) -> str:
+        """Gửi 1 nhóm. Trả về: sent | skip (bỏ qua nhóm này trong vòng) | wait (thử lại nhóm này sau) | hours."""
         templates = split_templates(post["templates"])
-        if not templates:
-            await self._set(row, _later(30, 60), "Lịch chưa có mẫu tin")
-            return
         group = await self.db.get_group(row["group_id"])
         ok, why = group_ready(group)
         if not ok:
-            await self._set(row, _later(10, 20), why)
-            return
+            await self._set(row, now_str(), f"Bỏ qua: {why}")
+            return "skip"
+        if post.get("account_id") and group.get("account_id") != post["account_id"]:
+            await self._set(row, now_str(),
+                            f"Nhóm không còn thuộc tài khoản #{post['account_id']} của lịch này: bỏ qua")
+            return "skip"
         account = await self.db.get_account(group["account_id"]) if group.get("account_id") else None
         ok, why = account_ready(account)
         if not ok:
-            await self._set(row, _later(10, 20), why if account else "Nhóm chưa gán tài khoản phụ trách")
-            return
+            await self._set(row, now_str(), "Bỏ qua: " + (why if account else "Nhóm chưa gán tài khoản phụ trách"))
+            return "skip"
         if post["respect_hours"] and not await self.working_hours_ok():
-            await self._set(row, _later(10, 15), "Ngoài giờ hoạt động: chờ tới khung giờ")
-            return
+            await self._set(row, now_str(), "Ngoài giờ hoạt động: chờ tới khung giờ")
+            return "hours"
 
         limit = int(post["daily_limit"] or 0)
         if limit and await self._count_today(post_id=post["id"], group_id=group["id"]) >= limit:
-            await self._set(row, _tomorrow(), f"Đã đủ {limit} tin hôm nay → gửi tiếp ngày mai")
-            return
+            await self._set(row, now_str(), f"Đã đủ {limit} tin hôm nay → bỏ qua, gửi tiếp ngày mai")
+            return "skip"
         acc_limit = await self.db.get_int("SCHEDULE_ACCOUNT_DAILY_LIMIT", 40)
         if acc_limit and await self._count_today(account_id=account["id"]) >= acc_limit:
-            await self._set(row, _tomorrow(), f"Tài khoản đã đủ {acc_limit} tin lịch gửi hôm nay → ngày mai")
-            return
+            await self._set(row, now_str(), f"Tài khoản đã đủ {acc_limit} tin lịch gửi hôm nay → bỏ qua")
+            return "skip"
 
         now = datetime.now()
-        gap = await self.db.get_int("ACCOUNT_SEND_GAP_SECONDS", 90)
+        # Giãn cách tài khoản: không vượt quá giãn cách giữa các nhóm mà lịch này tự đặt.
+        gap = min(await self.db.get_int("ACCOUNT_SEND_GAP_SECONDS", 90), max(GAP_FLOOR, int(post.get("gap_min") or 60)))
         last_any = await self.db.last_sent_at(account["id"])
         if last_any and (now - last_any).total_seconds() < gap:
             wait = gap - (now - last_any).total_seconds()
-            await self._set(row, shift_str(wait + random.uniform(10, 60)), f"Giãn cách tài khoản: chờ ~{int(wait)}s")
-            return
+            await self._set(row, shift_str(wait + random.uniform(2, 10)), f"Giãn cách tài khoản: chờ ~{int(wait)}s")
+            return "wait"
         slowmode = int(group.get("slowmode_seconds") or 0)
         if slowmode:
             last_group = await self.db.last_sent_at(account["id"], group["id"])
             if last_group and (now - last_group).total_seconds() < slowmode + 5:
                 wait = slowmode + 5 - (now - last_group).total_seconds()
-                await self._set(row, shift_str(wait + random.uniform(10, 60)), f"Slow Mode: chờ ~{int(wait)}s")
-                return
+                await self._set(row, shift_str(wait + random.uniform(2, 10)), f"Slow Mode: chờ ~{int(wait)}s")
+                return "wait"
 
         # Chọn mẫu ngẫu nhiên, tránh lặp lại đúng mẫu vừa gửi ở nhóm này.
         choices = list(range(len(templates)))
@@ -205,24 +252,24 @@ class Scheduler:
                                              context=f"Lịch gửi «{post['name']}»")
             await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
                                status="FAILED", reply_text=text, detail=f"Lịch «{post['name']}»: {kind} — {exc}"[:300])
-            await self._set(row, _later(15, 30), f"Lỗi {kind}: thử lại sau")
-            return
+            await self._set(row, now_str(), f"Lỗi {kind}: bỏ qua vòng này")
+            return "skip"
         except (AccountError, GroupError) as exc:
-            await self._set(row, _later(20, 40), str(exc))
-            return
+            await self._set(row, now_str(), f"Bỏ qua: {exc}")
+            return "skip"
         except NETWORK_ERRORS as exc:
             # Không chắc tin đã tới hay chưa → đẩy lùi cả chu kỳ để tránh gửi trùng liên tục.
             await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
                                status="FAILED", detail=f"Lịch «{post['name']}»: mất kết nối ({type(exc).__name__})")
-            await self._set(row, _later(post["interval_min"], post["interval_max"]), "Mất kết nối khi gửi")
-            return
+            await self._set(row, now_str(), "Mất kết nối khi gửi: bỏ qua vòng này")
+            return "skip"
 
         await self.db.insert(
             "INSERT INTO scheduled_sends(post_id, group_id, account_id, message_id, text, sent_at) VALUES (?,?,?,?,?,?)",
             (post["id"], group_id, account_id, sent.id, text, now_str()))
         await log_activity(self.db, "SCHEDULED", account_id=account_id, group_id=group_id, status="SENT",
                            reply_text=text, detail=f"Lịch gửi «{post['name']}» → message_id {sent.id}")
-        await self._set(row, _later(post["interval_min"], post["interval_max"]),
-                        f"Đã gửi lúc {datetime.now().strftime('%H:%M')}", last_index=idx)
+        await self._set(row, now_str(), f"Đã gửi lúc {datetime.now().strftime('%H:%M')}", last_index=idx)
         await hub.broadcast("group", {"id": group_id})
         await hub.broadcast("account", {"id": account_id})
+        return "sent"
