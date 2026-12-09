@@ -92,7 +92,7 @@ async def lifespan(app: FastAPI):
     state.ai = AIEngine(db)
     state.worker = Worker(db, state.accounts, state.groups, state.ai, state.breaker, state.notifier)
     state.scheduler = Scheduler(db, state.accounts, state.groups, state.breaker, state.worker.working_hours_ok)
-    state.dm = DMResponder(db, state.accounts, state.breaker, state.worker.working_hours_ok)
+    state.dm = DMResponder(db, state.accounts, state.breaker, state.worker.working_hours_ok, state.ai)
     state.maintenance = Maintenance(db, state.accounts, state.groups, state.notifier, state.worker)
     state.engine_running = False
     state.engine_lock = asyncio.Lock()

@@ -19,6 +19,8 @@ from telethon import errors, types
 from core.account_manager import AccountError, AccountManager
 from core.events import hub, log_activity
 from core.safety import CircuitBreaker, account_ready
+from core.ai_engine import AIError
+from core.lang_detect import detect_lang, split_lang_templates
 from core.scheduler import spin, split_templates
 from database import TIME_FMT, Database, now_str, today_str
 
@@ -46,11 +48,12 @@ def render_dm(template: str, user: Any) -> str:
 
 class DMResponder:
     def __init__(self, db: Database, accounts: AccountManager, breaker: CircuitBreaker,
-                 working_hours_ok: Any) -> None:
+                 working_hours_ok: Any, ai: Any = None) -> None:
         self.db = db
         self.accounts = accounts
         self.breaker = breaker
         self.working_hours_ok = working_hours_ok
+        self.ai = ai
         self._stop = asyncio.Event()
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
@@ -113,14 +116,45 @@ class DMResponder:
             (account_id, user_id, since)))
 
     async def _record(self, account_id: int, user: Any, incoming: str, reply: str, status: str,
-                      error: str | None = None) -> None:
+                      error: str | None = None, lang: str = "", mode: str = "") -> None:
         name = " ".join(filter(None, [getattr(user, "first_name", None), getattr(user, "last_name", None)]))
         await self.db.insert(
-            "INSERT INTO dm_replies(account_id, user_id, user_name, username, incoming_text, reply_text, status, error, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO dm_replies(account_id, user_id, user_name, username, incoming_text, reply_text, status, error, "
+            "lang, mode, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (account_id, int(user.id), name[:120], getattr(user, "username", None), (incoming or "")[:1000],
-             reply[:4000], status, error, now_str()))
+             reply[:4000], status, error, lang or None, mode or None, now_str()))
         await hub.broadcast("dm", {"account_id": account_id})
+
+    async def compose(self, blocks: dict[str, list[str]], user: Any, incoming: str,
+                      ai_translate: bool) -> tuple[str, str, str]:
+        """Chọn & soạn câu trả lời theo ngôn ngữ người nhắn → (nội dung, mã ngôn ngữ, cách chọn).
+
+        1) Có mẫu riêng cho ngôn ngữ nhận diện được → dùng mẫu đó.
+        2) Không có → lấy mẫu mặc định; nếu bật AI dịch thì Gemini dịch sang ngôn ngữ người nhắn
+           (nếu Gemini nhận ra ngôn ngữ có mẫu riêng thì dùng luôn mẫu đó thay vì dịch).
+        3) AI lỗi / tin chỉ có ảnh, sticker → gửi mẫu mặc định.
+        """
+        lang = detect_lang(incoming)
+        if lang and lang in blocks and lang != "":
+            return render_dm(random.choice(blocks[lang]), user)[:4000], lang, "template"
+        default = blocks.get("") or blocks.get("vi") or next(iter(blocks.values()))
+        text = render_dm(random.choice(default), user)[:4000]
+        # Ngôn ngữ của chính mẫu mặc định: người nhắn cùng tiếng → dùng luôn, không cần AI.
+        default_lang = detect_lang(" ".join(default))
+        if lang and lang == default_lang:
+            return text, lang, "template"
+        if ai_translate and incoming.strip():
+            try:
+                ai_lang, translated = await self.ai.translate_reply(text, incoming)
+                if ai_lang in blocks and ai_lang != "":
+                    return render_dm(random.choice(blocks[ai_lang]), user)[:4000], ai_lang, "template"
+                if ai_lang == default_lang:
+                    return text, ai_lang, "template"
+                return translated[:4000], (ai_lang if ai_lang != "und" else lang), "ai"
+            except AIError as exc:
+                logger.info("DM: AI dịch lỗi, dùng mẫu mặc định: %s", exc)
+                return text, lang, "default (AI lỗi)"
+        return text, lang, "default"
 
     async def poll_account(self, account_id: int) -> int:
         """Một lượt kiểm tra hộp thư của tài khoản. Trả về số tin đã trả lời."""
@@ -128,9 +162,14 @@ class DMResponder:
         ok, _ = account_ready(account)
         if not ok or not account.get("dm_autoreply"):
             return 0
-        templates = split_templates(await self.db.get_setting("DM_TEMPLATES"))
-        if not templates:
+        raw = await self.db.get_setting("DM_TEMPLATES")
+        use_lang = await self.db.get_bool("DM_LANG_TEMPLATES")
+        blocks = split_lang_templates(raw) if use_lang else {"": (raw or "").strip()}
+        blocks = {k: split_templates(v) for k, v in blocks.items()}
+        blocks = {k: v for k, v in blocks.items() if v}
+        if not blocks:
             return 0
+        ai_translate = bool(self.ai) and await self.db.get_bool("DM_AI_TRANSLATE")
         daily = await self.db.get_int("DM_DAILY_LIMIT", 50)
         sent_today = int(await self.db.fetchval(
             "SELECT COUNT(*) FROM dm_replies WHERE account_id=? AND status='SENT' AND substr(created_at,1,10)=?",
@@ -163,8 +202,8 @@ class DMResponder:
                         continue
                     if await self._replied_recently(account_id, user.id, cooldown):
                         continue
-                    text = render_dm(random.choice(templates), user)[:4000]
                     incoming = msg.message or "[media]"
+                    text, lang, mode = await self.compose(blocks, user, msg.message or "", ai_translate)
                     try:
                         await asyncio.sleep(random.uniform(2, 5))  # "đọc tin" trước khi trả lời
                         if mark_read:
@@ -173,9 +212,9 @@ class DMResponder:
                             await asyncio.sleep(min(8.0, max(2.0, len(text) / 18)) + random.uniform(0, 1.5))
                         await client.send_message(user, text, link_preview=False)
                     except RECIPIENT_ERRORS as exc:
-                        await self._record(account_id, user, incoming, text, "FAILED", type(exc).__name__)
+                        await self._record(account_id, user, incoming, text, "FAILED", type(exc).__name__, lang, mode)
                         continue
-                    await self._record(account_id, user, incoming, text, "SENT")
+                    await self._record(account_id, user, incoming, text, "SENT", None, lang, mode)
                     await log_activity(self.db, "DM_REPLY", account_id=account_id, status="SENT",
                                        original_message=incoming[:500], reply_text=text,
                                        detail=f"Tự trả lời tin nhắn riêng từ {user.first_name or ''} (id {user.id})")

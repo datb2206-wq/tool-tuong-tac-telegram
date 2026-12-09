@@ -674,5 +674,18 @@
  "Đã lưu cài đặt tin nhắn riêng": "Настройки ЛС сохранены",
  "Thao tác không hợp lệ": "Недопустимое действие",
  "Chưa chọn nhóm": "Группа не выбрана",
- "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "Перед включением введите хотя бы 1 шаблон ответа"
+ "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "Перед включением введите хотя бы 1 шаблон ответа",
+ "🌍 Trả lời theo ngôn ngữ người nhắn.": "🌍 Ответ на языке отправителя.",
+ "Phần mềm tự nhận ra người nhắn dùng tiếng gì. Thêm mẫu riêng cho từng tiếng bằng một dòng": "Программа определяет язык отправителя. Добавьте шаблон для каждого языка строкой",
+ "... đặt phía trên mẫu của tiếng đó. Phần trước dòng": "... над шаблоном этого языка. Часть до первой строки",
+ "đầu tiên là mẫu mặc định.": "— шаблон по умолчанию.",
+ "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！": "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！",
+ "Chọn mẫu theo ngôn ngữ người nhắn (dùng các khối [en], [zh]...)": "Выбирать шаблон по языку отправителя (блоки [en], [zh]...)",
+ "Dùng AI (Gemini) dịch mẫu mặc định khi chưa có mẫu đúng ngôn ngữ người nhắn": "Переводить шаблон по умолчанию через ИИ (Gemini), если нет шаблона на языке отправителя",
+ "Cần Gemini API Key ở tab Cài đặt. AI lỗi thì gửi mẫu mặc định.": "Нужен Gemini API Key в «Настройках». При ошибке ИИ отправляется шаблон по умолчанию.",
+ "mẫu đúng tiếng": "шаблон языка",
+ "AI dịch": "перевод ИИ",
+ "mẫu mặc định": "шаблон по умолчанию",
+ "Không đọc được bản dịch: {0}": "Не удалось прочитать перевод: {0}",
+ "Gemini trả về bản dịch rỗng": "Gemini вернул пустой перевод"
 }

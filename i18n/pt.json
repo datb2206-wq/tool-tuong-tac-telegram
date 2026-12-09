@@ -674,5 +674,18 @@
  "Đã lưu cài đặt tin nhắn riêng": "Configurações de mensagens privadas salvas",
  "Thao tác không hợp lệ": "Ação inválida",
  "Chưa chọn nhóm": "Nenhum grupo selecionado",
- "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "Informe pelo menos 1 modelo de resposta antes de ativar"
+ "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "Informe pelo menos 1 modelo de resposta antes de ativar",
+ "🌍 Trả lời theo ngôn ngữ người nhắn.": "🌍 Responder no idioma de quem enviou.",
+ "Phần mềm tự nhận ra người nhắn dùng tiếng gì. Thêm mẫu riêng cho từng tiếng bằng một dòng": "O app detecta o idioma de quem enviou. Adicione um modelo para cada idioma com uma linha",
+ "... đặt phía trên mẫu của tiếng đó. Phần trước dòng": "... acima do modelo desse idioma. A parte antes da primeira linha",
+ "đầu tiên là mẫu mặc định.": "é o modelo padrão.",
+ "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！": "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！",
+ "Chọn mẫu theo ngôn ngữ người nhắn (dùng các khối [en], [zh]...)": "Escolher o modelo pelo idioma de quem enviou (blocos [en], [zh]...)",
+ "Dùng AI (Gemini) dịch mẫu mặc định khi chưa có mẫu đúng ngôn ngữ người nhắn": "Usar IA (Gemini) para traduzir o modelo padrão quando não houver modelo no idioma de quem enviou",
+ "Cần Gemini API Key ở tab Cài đặt. AI lỗi thì gửi mẫu mặc định.": "Requer a Gemini API Key em Configurações. Se a IA falhar, envia o modelo padrão.",
+ "mẫu đúng tiếng": "modelo do idioma",
+ "AI dịch": "traduzido por IA",
+ "mẫu mặc định": "modelo padrão",
+ "Không đọc được bản dịch: {0}": "Não foi possível ler a tradução: {0}",
+ "Gemini trả về bản dịch rỗng": "O Gemini retornou uma tradução vazia"
 }

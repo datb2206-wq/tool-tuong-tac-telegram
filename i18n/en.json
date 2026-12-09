@@ -674,5 +674,18 @@
  "Đã lưu cài đặt tin nhắn riêng": "Private message settings saved",
  "Thao tác không hợp lệ": "Invalid action",
  "Chưa chọn nhóm": "No group selected",
- "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "Enter at least 1 reply template before enabling"
+ "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "Enter at least 1 reply template before enabling",
+ "🌍 Trả lời theo ngôn ngữ người nhắn.": "🌍 Reply in the sender's language.",
+ "Phần mềm tự nhận ra người nhắn dùng tiếng gì. Thêm mẫu riêng cho từng tiếng bằng một dòng": "The app detects which language the sender uses. Add a template for each language with a line",
+ "... đặt phía trên mẫu của tiếng đó. Phần trước dòng": "... placed above that language's template. The part before the first",
+ "đầu tiên là mẫu mặc định.": "line is the default template.",
+ "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！": "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！",
+ "Chọn mẫu theo ngôn ngữ người nhắn (dùng các khối [en], [zh]...)": "Pick the template by the sender's language (using [en], [zh]... blocks)",
+ "Dùng AI (Gemini) dịch mẫu mặc định khi chưa có mẫu đúng ngôn ngữ người nhắn": "Use AI (Gemini) to translate the default template when there is no template in the sender's language",
+ "Cần Gemini API Key ở tab Cài đặt. AI lỗi thì gửi mẫu mặc định.": "Requires the Gemini API Key in Settings. If AI fails, the default template is sent.",
+ "mẫu đúng tiếng": "matching template",
+ "AI dịch": "AI translated",
+ "mẫu mặc định": "default template",
+ "Không đọc được bản dịch: {0}": "Could not read the translation: {0}",
+ "Gemini trả về bản dịch rỗng": "Gemini returned an empty translation"
 }

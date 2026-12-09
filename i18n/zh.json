@@ -674,5 +674,18 @@
  "Đã lưu cài đặt tin nhắn riêng": "已保存私信设置",
  "Thao tác không hợp lệ": "无效操作",
  "Chưa chọn nhóm": "未选择群组",
- "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "启用前请至少输入 1 个回复模板"
+ "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "启用前请至少输入 1 个回复模板",
+ "🌍 Trả lời theo ngôn ngữ người nhắn.": "🌍 按发信人的语言回复。",
+ "Phần mềm tự nhận ra người nhắn dùng tiếng gì. Thêm mẫu riêng cho từng tiếng bằng một dòng": "软件会自动识别发信人使用的语言。为每种语言添加模板，使用一行",
+ "... đặt phía trên mẫu của tiếng đó. Phần trước dòng": "……放在该语言模板的上方。第一个",
+ "đầu tiên là mẫu mặc định.": "之前的部分是默认模板。",
+ "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！": "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！",
+ "Chọn mẫu theo ngôn ngữ người nhắn (dùng các khối [en], [zh]...)": "按发信人语言选择模板（使用 [en]、[zh]... 区块）",
+ "Dùng AI (Gemini) dịch mẫu mặc định khi chưa có mẫu đúng ngôn ngữ người nhắn": "当没有发信人语言的模板时，使用 AI（Gemini）翻译默认模板",
+ "Cần Gemini API Key ở tab Cài đặt. AI lỗi thì gửi mẫu mặc định.": "需要在「设置」中填写 Gemini API Key。AI 出错时发送默认模板。",
+ "mẫu đúng tiếng": "对应语言模板",
+ "AI dịch": "AI 翻译",
+ "mẫu mặc định": "默认模板",
+ "Không đọc được bản dịch: {0}": "无法读取译文：{0}",
+ "Gemini trả về bản dịch rỗng": "Gemini 返回了空译文"
 }

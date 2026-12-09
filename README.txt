@@ -409,6 +409,34 @@ Cách bật:
   5. Tab 👤 Tài khoản: cột "DM hôm nay" có ô tick ở mỗi tài khoản (mặc
      định đều tick). Bỏ tick tài khoản nào KHÔNG muốn tự trả lời.
 
+Khách nước ngoài - trả lời đúng ngôn ngữ người nhắn (2 cách, dùng
+được cùng lúc):
+  Cách 1 - Soạn sẵn mẫu cho từng thứ tiếng:
+     Tick "Chọn mẫu theo ngôn ngữ người nhắn". Trong ô mẫu, thêm một
+     dòng [mã tiếng] phía trên mẫu của tiếng đó. Phần trên cùng (trước
+     dòng [..] đầu tiên) là mẫu mặc định. Ví dụ:
+         Chào {name}, cảm ơn bạn đã nhắn tin!
+         [en]
+         Hi {name}, thanks for your message!
+         [zh]
+         {name} 您好，感谢您的留言！
+         [ru]
+         Здравствуйте, {name}! Спасибо за сообщение!
+     Mã thường dùng: vi en zh ja ko ru uk th id ms pt es fr de it tr ar
+     km lo my hi. Mỗi khối vẫn có thể có nhiều mẫu ngăn bằng ---.
+     Phần mềm tự nhận ra tiếng của người nhắn (theo chữ viết và từ
+     thông dụng) rồi chọn đúng khối.
+  Cách 2 - Để AI dịch:
+     Tick "Dùng AI (Gemini) dịch mẫu mặc định khi chưa có mẫu đúng ngôn
+     ngữ". Khi người nhắn dùng tiếng chưa có khối riêng, Gemini dịch mẫu
+     mặc định sang tiếng đó rồi mới gửi (giữ nguyên tên, link, emoji).
+     Cần Gemini API Key ở tab Cài đặt. Nếu AI lỗi -> gửi mẫu mặc định.
+  Cột "Ngôn ngữ" trong bảng "Đã tự trả lời gần đây" cho biết đã nhận ra
+  tiếng gì và đã dùng mẫu đúng tiếng / AI dịch / mẫu mặc định.
+  Lưu ý: 📢 Lịch gửi KHÔNG tự dịch - với nhóm nước ngoài hãy tạo lịch
+  riêng và soạn mẫu bằng tiếng của nhóm đó. Còn phần AI trả lời trong
+  nhóm (Bước 9) thì AI đã tự trả lời theo ngôn ngữ của nhóm.
+
 Cách hoạt động:
   - Phần mềm kiểm tra hộp thư của từng tài khoản mỗi ~2 phút, tìm cuộc
     trò chuyện riêng có tin CHƯA ĐỌC mà tin cuối là của người kia.

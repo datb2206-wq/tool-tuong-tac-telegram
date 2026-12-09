@@ -311,6 +311,19 @@
         <textarea data-dkey="DM_TEMPLATES" class="inp w-full h-40 font-mono" placeholder="Chào {name}, cảm ơn bạn đã nhắn tin! Mình sẽ phản hồi sớm nhất.&#10;---&#10;{Xin chào|Hi} {name}, ..."></textarea></label>
       <div class="text-xs text-slate-500">Nhiều mẫu: ngăn cách bằng một dòng <b>---</b> (chọn ngẫu nhiên). <b data-no-i18n>{name}</b> = tên người nhắn,
         <b data-no-i18n>{username}</b> = @username, <b data-no-i18n>{a|b|c}</b> = chọn ngẫu nhiên 1 từ.</div>
+      <div class="bg-sky-50 border border-sky-200 rounded p-2 text-xs text-slate-700 space-y-1">
+        <div><b>🌍 Trả lời theo ngôn ngữ người nhắn.</b> Phần mềm tự nhận ra người nhắn dùng tiếng gì. Thêm mẫu riêng cho từng tiếng bằng một dòng
+          <b data-no-i18n>[en]</b>, <b data-no-i18n>[zh]</b>, <b data-no-i18n>[ru]</b>, <b data-no-i18n>[id]</b>, <b data-no-i18n>[pt]</b>, <b data-no-i18n>[th]</b>... đặt phía trên mẫu của tiếng đó.
+          Phần trước dòng <b data-no-i18n>[..]</b> đầu tiên là mẫu mặc định.</div>
+        <pre class="bg-white border rounded p-1 font-mono text-[11px] whitespace-pre-wrap" data-no-i18n>Chào {name}, cảm ơn bạn đã nhắn tin!
+[en]
+Hi {name}, thanks for your message!
+[zh]
+{name} 您好，感谢您的留言！</pre>
+      </div>
+      <label class="flex items-center gap-2"><input type="checkbox" data-dkey="DM_LANG_TEMPLATES"> Chọn mẫu theo ngôn ngữ người nhắn (dùng các khối [en], [zh]...)</label>
+      <label class="flex items-center gap-2"><input type="checkbox" data-dkey="DM_AI_TRANSLATE"> Dùng AI (Gemini) dịch mẫu mặc định khi chưa có mẫu đúng ngôn ngữ người nhắn</label>
+      <div class="text-xs text-slate-500 -mt-1 ml-6">Cần Gemini API Key ở tab Cài đặt. AI lỗi thì gửi mẫu mặc định.</div>
       <div class="grid grid-cols-2 gap-2">
         <label>Mỗi người chỉ trả lời 1 lần trong (giờ)<input data-dkey="DM_COOLDOWN_HOURS" type="number" min="1" class="inp w-full"></label>
         <label>Bỏ qua tin cũ hơn (giờ)<input data-dkey="DM_MAX_AGE_HOURS" type="number" min="1" class="inp w-full"></label>
@@ -325,7 +338,7 @@
     <div class="bg-white rounded-lg shadow p-4">
       <div class="flex items-center mb-2"><b class="text-base">Đã tự trả lời gần đây</b><button class="btn btn-s btn-xs ml-auto" onclick="loadDM()">↻</button></div>
       <div class="overflow-auto max-h-[65vh]">
-        <table class="tbl w-full text-xs"><thead><tr class="text-left"><th>Thời gian</th><th>Tài khoản</th><th>Người nhắn</th><th>Tin nhắn đến</th><th>Đã trả lời</th><th>Trạng thái</th></tr></thead>
+        <table class="tbl w-full text-xs"><thead><tr class="text-left"><th>Thời gian</th><th>Tài khoản</th><th>Người nhắn</th><th>Tin nhắn đến</th><th>Ngôn ngữ</th><th>Đã trả lời</th><th>Trạng thái</th></tr></thead>
         <tbody id="dmRows"></tbody></table>
       </div>
     </div>
@@ -1256,9 +1269,11 @@ async function loadDMRows() {
   $('#dmRows').innerHTML = rows.map(r => `<tr>
     <td class="whitespace-nowrap">${esc(r.created_at)}</td><td data-no-i18n>${esc(r.account_label || ('#' + r.account_id))}</td>
     <td data-no-i18n>${esc(r.user_name || '')}${r.username ? '<div class="text-slate-500">@' + esc(r.username) + '</div>' : ''}</td>
-    <td data-no-i18n><div class="clip">${esc(r.incoming_text)}</div></td><td data-no-i18n><div class="clip">${esc(r.reply_text)}</div></td>
+    <td data-no-i18n><div class="clip">${esc(r.incoming_text)}</div></td>
+    <td class="whitespace-nowrap"><b data-no-i18n>${esc(r.lang || '?')}</b><div class="text-[11px] text-slate-500">${esc({template: T('mẫu đúng tiếng'), ai: T('AI dịch'), default: T('mẫu mặc định')}[r.mode] || r.mode || '')}</div></td>
+    <td data-no-i18n><div class="clip">${esc(r.reply_text)}</div></td>
     <td>${sBadge(r.status)}${r.error ? '<div class="text-[11px] text-slate-500">' + esc(r.error) + '</div>' : ''}</td></tr>`).join('')
-    || `<tr><td colspan="6" class="text-center text-slate-500 p-4">${T('Chưa có tin nhắn nào được tự trả lời.')}</td></tr>`;
+    || `<tr><td colspan="7" class="text-center text-slate-500 p-4">${T('Chưa có tin nhắn nào được tự trả lời.')}</td></tr>`;
 }
 async function saveDM(btn) {
   const body = {};

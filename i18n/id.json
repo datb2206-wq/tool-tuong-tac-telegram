@@ -674,5 +674,18 @@
  "Đã lưu cài đặt tin nhắn riêng": "Pengaturan pesan pribadi disimpan",
  "Thao tác không hợp lệ": "Aksi tidak valid",
  "Chưa chọn nhóm": "Belum memilih grup",
- "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "Masukkan minimal 1 templat balasan sebelum mengaktifkan"
+ "Nhập ít nhất 1 mẫu tin trả lời trước khi bật": "Masukkan minimal 1 templat balasan sebelum mengaktifkan",
+ "🌍 Trả lời theo ngôn ngữ người nhắn.": "🌍 Balas sesuai bahasa pengirim.",
+ "Phần mềm tự nhận ra người nhắn dùng tiếng gì. Thêm mẫu riêng cho từng tiếng bằng một dòng": "Aplikasi mendeteksi bahasa pengirim. Tambahkan templat untuk tiap bahasa dengan baris",
+ "... đặt phía trên mẫu của tiếng đó. Phần trước dòng": "... di atas templat bahasa tersebut. Bagian sebelum baris",
+ "đầu tiên là mẫu mặc định.": "pertama adalah templat bawaan.",
+ "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！": "Chào {name}, cảm ơn bạn đã nhắn tin! [en] Hi {name}, thanks for your message! [zh] {name} 您好，感谢您的留言！",
+ "Chọn mẫu theo ngôn ngữ người nhắn (dùng các khối [en], [zh]...)": "Pilih templat sesuai bahasa pengirim (pakai blok [en], [zh]...)",
+ "Dùng AI (Gemini) dịch mẫu mặc định khi chưa có mẫu đúng ngôn ngữ người nhắn": "Pakai AI (Gemini) untuk menerjemahkan templat bawaan bila belum ada templat bahasa pengirim",
+ "Cần Gemini API Key ở tab Cài đặt. AI lỗi thì gửi mẫu mặc định.": "Perlu Gemini API Key di tab Pengaturan. Jika AI gagal, templat bawaan dikirim.",
+ "mẫu đúng tiếng": "templat sesuai bahasa",
+ "AI dịch": "diterjemahkan AI",
+ "mẫu mặc định": "templat bawaan",
+ "Không đọc được bản dịch: {0}": "Gagal membaca terjemahan: {0}",
+ "Gemini trả về bản dịch rỗng": "Gemini mengembalikan terjemahan kosong"
 }

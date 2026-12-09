@@ -94,6 +94,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "DM_POLL_SECONDS": "120",           # chu kỳ kiểm tra hộp thư mỗi tài khoản (giây, tối thiểu 30)
     "DM_MARK_READ": "1",                # đánh dấu đã đọc trước khi trả lời
     "DM_RESPECT_HOURS": "0",            # 1 = chỉ trả lời trong Giờ hoạt động
+    "DM_LANG_TEMPLATES": "1",           # 1 = chọn mẫu theo ngôn ngữ người nhắn (khối [en], [zh]...)
+    "DM_AI_TRANSLATE": "0",             # 1 = không có mẫu đúng ngôn ngữ → Gemini dịch mẫu mặc định
     "TYPING_MIN_SECONDS": "3",
     "TYPING_MAX_SECONDS": "8",
     "DRAFT_EXPIRE_HOURS": "6",
@@ -363,6 +365,10 @@ class Database:
         acc_cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(accounts)")}
         if "dm_autoreply" not in acc_cols:
             await self._conn.execute("ALTER TABLE accounts ADD COLUMN dm_autoreply INTEGER NOT NULL DEFAULT 1")
+        dm_cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(dm_replies)")}
+        for col in ("lang", "mode"):
+            if col not in dm_cols:
+                await self._conn.execute(f"ALTER TABLE dm_replies ADD COLUMN {col} TEXT")
         await self._conn.commit()
 
         # Sinh AUTH_SECRET ngẫu nhiên lần đầu để ký cookie phiên đăng nhập.

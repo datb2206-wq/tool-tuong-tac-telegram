@@ -361,6 +361,51 @@ class AIEngine:
         return AIDecision(action=action, topic_summary=topic, target_message_id=target, reply_text=reply,
                           reaction_emoji=r_emoji, reaction_target_id=r_target)
 
+    async def translate_reply(self, reply: str, incoming: str) -> tuple[str, str]:
+        """Dịch câu trả lời mẫu sang ngôn ngữ của tin nhắn đến → (mã ngôn ngữ ISO-639-1, bản dịch).
+
+        Giữ nguyên tên riêng, @username, link, số, emoji. Nếu tin đến đã cùng ngôn ngữ với mẫu thì
+        trả lại nguyên văn. Ném AIError khi Gemini lỗi để nơi gọi dùng mẫu gốc.
+        """
+        class _Out(BaseModel):
+            language: str = Field(description="mã ISO-639-1 ngôn ngữ của TIN NHẮN ĐẾN, vd en, vi, zh, ru")
+            reply: str = Field(description="câu trả lời đã dịch sang ngôn ngữ đó")
+
+        client = await self._get_client()
+        model = (await self.db.get_setting("GEMINI_MODEL")) or "gemini-3.5-flash"
+        prompt = (
+            "Detect the language of INCOMING MESSAGE. Then translate REPLY TEMPLATE into that language, "
+            "natural and polite, same meaning and tone. Keep names, @usernames, links, numbers, emojis and line "
+            "breaks unchanged. If the REPLY is already in that language, return it unchanged. If the incoming "
+            "message has no clear language (only emoji/sticker/number), return the reply unchanged with language "
+            "'und'.\n\nINCOMING MESSAGE:\n" + (incoming or "")[:1500] + "\n\nREPLY TEMPLATE:\n" + reply[:3000]
+        )
+        try:
+            resp = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=model, contents=prompt,
+                    config=genai_types.GenerateContentConfig(
+                        response_mime_type="application/json", response_schema=_Out, temperature=0.2,
+                        max_output_tokens=2048, thinking_config=genai_types.ThinkingConfig(thinking_budget=0),
+                    ),
+                ),
+                timeout=40,
+            )
+        except genai_errors.APIError as exc:
+            raise AIError(f"Gemini API lỗi {getattr(exc, 'code', '')}: {exc}") from exc
+        except asyncio.TimeoutError as exc:
+            raise AIError("Gemini API quá thời gian phản hồi") from exc
+        out = getattr(resp, "parsed", None)
+        if not isinstance(out, _Out):
+            try:
+                out = _Out.model_validate_json(resp.text or "")
+            except Exception as exc:  # noqa: BLE001
+                raise AIError(f"Không đọc được bản dịch: {exc}") from exc
+        text = (out.reply or "").strip()
+        if not text:
+            raise AIError("Gemini trả về bản dịch rỗng")
+        return (out.language or "und").strip().lower()[:8], text
+
     async def test_connection(self) -> tuple[bool, str]:
         try:
             client = await self._get_client()
