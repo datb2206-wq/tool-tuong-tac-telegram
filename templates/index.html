@@ -87,6 +87,7 @@
   <button class="tab-btn btn" data-tab="proxies">🌐 Proxy</button>
   <button class="tab-btn btn" data-tab="groups">👥 Nhóm</button>
   <button class="tab-btn btn" data-tab="schedules">📢 Lịch gửi</button>
+  <button class="tab-btn btn" data-tab="dm">💬 Tin nhắn riêng</button>
   <button class="tab-btn btn" data-tab="logs">📜 Nhật ký</button>
   <button class="tab-btn btn" data-tab="settings">⚙️ Cài đặt</button>
 </nav>
@@ -154,11 +155,28 @@
       <button class="btn btn-s" onclick="loadAccounts()">↻</button>
     </div>
   </div>
+  <div id="accSummary" class="flex flex-wrap gap-2 mb-2"></div>
+  <div class="flex flex-wrap gap-2 mb-2 items-center">
+    <input id="accSearch" class="inp w-56" placeholder="Tìm SĐT, tên, username...">
+    <select id="accFilter" class="inp">
+      <option value="">Tất cả trạng thái</option><option value="LIVE">LIVE</option><option value="DIE">Die / lỗi</option>
+      <option value="PAUSED">Đang tạm dừng</option><option value="LIMITED">@SpamBot LIMITED</option>
+      <option value="NOPROXY">Chưa có proxy</option><option value="OFF">Đang tắt</option>
+    </select>
+    <span id="accCount" class="text-xs text-slate-500"></span>
+    <div class="ml-auto flex gap-2 flex-wrap items-center">
+      <span class="text-xs text-slate-500">Với TK đã chọn:</span>
+      <button class="btn btn-s btn-xs" onclick="accBulk('enable')">✔ Bật</button>
+      <button class="btn btn-s btn-xs" onclick="accBulk('disable')">⏸ Tắt</button>
+      <button class="btn btn-s btn-xs" onclick="accBulk('dm_on')">💬 Bật tự trả lời DM</button>
+      <button class="btn btn-s btn-xs" onclick="accBulk('dm_off')">💬 Tắt tự trả lời DM</button>
+    </div>
+  </div>
   <div class="text-xs text-slate-500 mb-2">Thao tác hàng loạt áp dụng cho các tài khoản được chọn (không chọn = tất cả).</div>
   <div class="bg-white rounded-lg shadow overflow-auto max-h-[70vh]">
     <table class="tbl w-full text-xs"><thead><tr class="text-left">
       <th><input type="checkbox" id="accAll"></th><th>ID</th><th>SĐT / Session</th><th>Tên hiển thị</th><th>Username</th><th>Bio</th>
-      <th>Proxy</th><th>Live/Die</th><th>@SpamBot</th><th>Tạm dừng</th><th>Gửi hôm nay / Giới hạn</th><th>Nhóm</th><th>Bật</th><th></th>
+      <th>Proxy</th><th>Live/Die</th><th>@SpamBot</th><th>Tạm dừng</th><th>Gửi hôm nay / Giới hạn</th><th>Nhóm</th><th title="Tự trả lời tin nhắn riêng">DM hôm nay</th><th>Bật</th><th></th>
     </tr></thead><tbody id="accRows"></tbody></table>
   </div>
 </section>
@@ -229,13 +247,37 @@
   <datalist id="tagList"><option value="Hỗ trợ kỹ thuật"><option value="Cộng đồng Ads"><option value="Nhóm khách hàng"><option value="Nội bộ"></datalist>
   <div class="flex gap-2 mb-2 items-center flex-wrap">
     <select id="gFilterTag" class="inp"><option value="">Tất cả tag</option></select>
+    <select id="gFilterAcc" class="inp"><option value="">Tất cả tài khoản</option></select>
+    <select id="gFilterState" class="inp">
+      <option value="">Tất cả trạng thái</option><option value="ok">Gửi được</option><option value="blocked">Không gửi được</option>
+      <option value="paused">Đang tạm dừng</option><option value="off">Đang tắt</option><option value="auto">Tự động (nội bộ)</option>
+    </select>
     <input id="gSearch" class="inp" placeholder="Tìm theo tên...">
+    <span id="gCount" class="text-xs text-slate-500"></span>
     <button class="btn btn-s" onclick="inspectAll()">🛡 Kiểm tra quyền tất cả</button>
     <button class="btn btn-s" onclick="loadGroups()">↻</button>
   </div>
+  <div id="gBulkBar" class="hidden bg-indigo-50 border border-indigo-200 rounded-lg p-2 mb-2 flex flex-wrap gap-2 items-center text-xs">
+    <b id="gSelCount" class="text-indigo-800"></b>
+    <button class="btn btn-p btn-xs" onclick="groupBulk('run')">▶ Phân tích</button>
+    <button class="btn btn-s btn-xs" onclick="groupBulk('inspect')">🛡 Kiểm tra quyền</button>
+    <button class="btn btn-s btn-xs" onclick="groupBulk('enable')">✔ Bật</button>
+    <button class="btn btn-s btn-xs" onclick="groupBulk('disable')">⏸ Tắt</button>
+    <button class="btn btn-s btn-xs" onclick="groupBulk('resume')">↺ Mở lại</button>
+    <button class="btn btn-s btn-xs" onclick="groupBulk('auto_on')">Tự động: bật</button>
+    <button class="btn btn-s btn-xs" onclick="groupBulk('auto_off')">Tự động: tắt</button>
+    <span class="w-px h-5 bg-indigo-200"></span>
+    <select id="gBulkAcc" class="inp text-xs account-select"></select><button class="btn btn-s btn-xs" onclick="groupBulk('set_account')">Gán tài khoản</button>
+    <input id="gBulkTagSet" class="inp text-xs w-28" list="tagList" placeholder="Tag"><button class="btn btn-s btn-xs" onclick="groupBulk('set_tag')">Gán tag</button>
+    <input id="gBulkLimit" class="inp text-xs w-20" type="number" min="0" placeholder="Tin/ngày"><button class="btn btn-s btn-xs" onclick="groupBulk('set_limit')">Đặt giới hạn</button>
+    <span class="w-px h-5 bg-indigo-200"></span>
+    <button class="btn btn-g btn-xs" onclick="groupBulkSchedule()">📢 Tạo lịch gửi cho các nhóm này</button>
+    <button class="btn btn-r btn-xs" onclick="groupBulk('delete')">Xoá</button>
+    <button class="btn btn-s btn-xs ml-auto" onclick="groupSelectNone()">✖ Bỏ chọn</button>
+  </div>
   <div class="bg-white rounded-lg shadow overflow-auto max-h-[65vh]">
     <table class="tbl w-full text-xs"><thead><tr class="text-left">
-      <th>ID</th><th>Nhóm</th><th>Tag</th><th>Tài khoản phụ trách</th><th>Quyền / Slow Mode</th><th>Thành viên</th>
+      <th><input type="checkbox" id="gAll" title="Chọn tất cả nhóm đang hiển thị"></th><th>ID</th><th>Nhóm</th><th>Tag</th><th>Tài khoản phụ trách</th><th>Quyền / Slow Mode</th><th>Thành viên</th>
       <th>Gửi hôm nay / Giới hạn</th><th>Kiểm tra gần / tiếp</th><th>Tạm dừng</th><th>Tự động</th><th>Bật</th><th></th>
     </tr></thead><tbody id="gRows"></tbody></table>
   </div>
@@ -253,6 +295,41 @@
     </div>
   </div>
   <div id="schRows" class="space-y-3"></div>
+</section>
+
+<!-- ================= DM AUTO-REPLY ================= -->
+<section id="tab-dm" class="tab hidden">
+  <div class="grid lg:grid-cols-2 gap-3">
+    <div class="bg-white rounded-lg shadow p-4 space-y-2 text-sm">
+      <div class="flex items-center gap-3">
+        <b class="text-base">💬 Tự trả lời tin nhắn riêng</b>
+        <label class="flex items-center gap-2 ml-auto font-semibold"><input type="checkbox" data-dkey="DM_AUTOREPLY_ENABLED" class="w-4 h-4"> Bật</label>
+      </div>
+      <div class="text-xs text-slate-500">Khi có người nhắn riêng cho tài khoản Telegram của bạn, phần mềm tự trả lời bằng mẫu tin bên dưới.
+        Áp dụng cho các tài khoản đã tích cột "DM" ở tab Tài khoản. Mỗi người chỉ được trả lời 1 lần trong khoảng thời gian chờ.</div>
+      <label class="block">Mẫu tin trả lời
+        <textarea data-dkey="DM_TEMPLATES" class="inp w-full h-40 font-mono" placeholder="Chào {name}, cảm ơn bạn đã nhắn tin! Mình sẽ phản hồi sớm nhất.&#10;---&#10;{Xin chào|Hi} {name}, ..."></textarea></label>
+      <div class="text-xs text-slate-500">Nhiều mẫu: ngăn cách bằng một dòng <b>---</b> (chọn ngẫu nhiên). <b data-no-i18n>{name}</b> = tên người nhắn,
+        <b data-no-i18n>{username}</b> = @username, <b data-no-i18n>{a|b|c}</b> = chọn ngẫu nhiên 1 từ.</div>
+      <div class="grid grid-cols-2 gap-2">
+        <label>Mỗi người chỉ trả lời 1 lần trong (giờ)<input data-dkey="DM_COOLDOWN_HOURS" type="number" min="1" class="inp w-full"></label>
+        <label>Bỏ qua tin cũ hơn (giờ)<input data-dkey="DM_MAX_AGE_HOURS" type="number" min="1" class="inp w-full"></label>
+        <label>Tối đa tin tự trả lời/ngày mỗi TK (0 = không giới hạn)<input data-dkey="DM_DAILY_LIMIT" type="number" min="0" class="inp w-full"></label>
+        <label>Kiểm tra hộp thư mỗi (giây, tối thiểu 30)<input data-dkey="DM_POLL_SECONDS" type="number" min="30" class="inp w-full"></label>
+      </div>
+      <label class="flex items-center gap-2"><input type="checkbox" data-dkey="DM_ONLY_STRANGERS"> Chỉ trả lời người lạ (chưa có trong danh bạ)</label>
+      <label class="flex items-center gap-2"><input type="checkbox" data-dkey="DM_MARK_READ"> Đánh dấu đã đọc trước khi trả lời</label>
+      <label class="flex items-center gap-2"><input type="checkbox" data-dkey="DM_RESPECT_HOURS"> Chỉ trả lời trong Giờ hoạt động (bỏ tích = 24/24)</label>
+      <button class="btn btn-p" onclick="saveDM(this)">💾 Lưu cài đặt tin nhắn riêng</button>
+    </div>
+    <div class="bg-white rounded-lg shadow p-4">
+      <div class="flex items-center mb-2"><b class="text-base">Đã tự trả lời gần đây</b><button class="btn btn-s btn-xs ml-auto" onclick="loadDM()">↻</button></div>
+      <div class="overflow-auto max-h-[65vh]">
+        <table class="tbl w-full text-xs"><thead><tr class="text-left"><th>Thời gian</th><th>Tài khoản</th><th>Người nhắn</th><th>Tin nhắn đến</th><th>Đã trả lời</th><th>Trạng thái</th></tr></thead>
+        <tbody id="dmRows"></tbody></table>
+      </div>
+    </div>
+  </div>
 </section>
 
 <!-- ================= LOGS ================= -->
@@ -499,7 +576,7 @@ function showTab(name) {
   CURRENT_TAB = name;
   $$('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
-  ({dashboard: () => { loadStats(); loadCharts(); }, drafts: () => { loadCanned(); loadDrafts(); }, accounts: loadAccounts, proxies: loadProxies, groups: loadGroups, schedules: loadSchedules, logs: () => loadLogs(true), settings: loadSettings}[name] || (()=>{}))();
+  ({dashboard: () => { loadStats(); loadCharts(); }, drafts: () => { loadCanned(); loadDrafts(); }, accounts: loadAccounts, proxies: loadProxies, groups: loadGroups, schedules: loadSchedules, dm: loadDM, logs: () => loadLogs(true), settings: loadSettings}[name] || (()=>{}))();
 }
 
 /* ---------------- websocket ---------------- */
@@ -528,6 +605,9 @@ function handleEvent(type, data) {
     if (CURRENT_TAB === 'accounts') debounce('accounts', loadAccounts);
   } else if (type === 'group') {
     if (CURRENT_TAB === 'groups') debounce('groups', loadGroups);
+  } else if (type === 'dm') {
+    if (CURRENT_TAB === 'dm') debounce('dm', loadDMRows, 1000);
+    if (CURRENT_TAB === 'accounts') debounce('accounts', loadAccounts);
   } else if (type === 'schedule') {
     if (CURRENT_TAB === 'schedules') debounce('schedules', loadSchedules, 1000);
   } else if (type === 'stats') {
@@ -730,6 +810,32 @@ async function loadAccounts() {
   if (pxs) { PROXIES = pxs; fillProxySelects(); }
   if (!accs) return;
   ACCOUNTS = accs; fillAccountSelects();
+  renderAccounts();
+}
+function accMatches(a, f) {
+  if (!f) return true;
+  if (f === 'LIVE') return a.status === 'LIVE' && !isPaused(a.paused_until);
+  if (f === 'DIE') return a.status === 'DIE' || a.status === 'ERROR';
+  if (f === 'PAUSED') return isPaused(a.paused_until);
+  if (f === 'LIMITED') return a.spam_status === 'LIMITED';
+  if (f === 'NOPROXY') return !a.proxy_id;
+  if (f === 'OFF') return !a.enabled;
+  return true;
+}
+function renderAccounts() {
+  const accs0 = ACCOUNTS;
+  const chips = [['', T('Tổng'), accs0.length, 'bg-slate-800 text-white'],
+    ['LIVE', 'LIVE', accs0.filter(a => accMatches(a, 'LIVE')).length, 'bg-green-100 text-green-700'],
+    ['DIE', T('Die / lỗi'), accs0.filter(a => accMatches(a, 'DIE')).length, 'bg-red-100 text-red-700'],
+    ['PAUSED', T('Tạm dừng'), accs0.filter(a => accMatches(a, 'PAUSED')).length, 'bg-orange-100 text-orange-700'],
+    ['LIMITED', 'LIMITED', accs0.filter(a => accMatches(a, 'LIMITED')).length, 'bg-red-100 text-red-700'],
+    ['NOPROXY', T('Chưa proxy'), accs0.filter(a => accMatches(a, 'NOPROXY')).length, 'bg-amber-100 text-amber-800'],
+    ['OFF', T('Đang tắt'), accs0.filter(a => accMatches(a, 'OFF')).length, 'bg-slate-200 text-slate-600']];
+  const cur = $('#accFilter').value;
+  $('#accSummary').innerHTML = chips.map(c => `<button class="badge ${c[3]} text-sm px-3 py-1 ${cur === c[0] ? 'ring-2 ring-indigo-500' : ''}" onclick="setAccFilter('${c[0]}')">${esc(c[1])}: ${c[2]}</button>`).join('');
+  const q = $('#accSearch').value.trim().toLowerCase();
+  const accs = accs0.filter(a => accMatches(a, cur) && (!q || [a.phone, a.session_name, a.first_name, a.last_name, a.username].join(' ').toLowerCase().includes(q)));
+  $('#accCount').textContent = T('Hiển thị {0} / {1} tài khoản', accs.length, accs0.length);
   const checked = new Set(selectedAccountIds());
   $('#accRows').innerHTML = accs.map(a => {
     const pxOpts = proxyOptions(a.proxy_id, '— Trực tiếp (không proxy) —');
@@ -745,11 +851,25 @@ async function loadAccounts() {
       <td>${pausedCell(a.paused_until, a.pause_reason)}</td>
       <td>${a.sent_today} / <input class="inp w-14 text-xs" type="number" placeholder="mặc định" value="${a.daily_limit ?? ''}" onchange="setAccountLimit(${a.id}, this.value)"></td>
       <td>${a.group_count}</td>
+      <td class="whitespace-nowrap"><label class="flex items-center gap-1" title="Tự trả lời tin nhắn riêng"><input type="checkbox" ${a.dm_autoreply ? 'checked' : ''} onchange="setAccountDM(${a.id}, this.checked)"> ${a.dm_today || 0}</label></td>
       <td><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="setAccountEnabled(${a.id}, this.checked)"></td>
       <td class="whitespace-nowrap">
         ${isPaused(a.paused_until) || a.status !== 'LIVE' ? `<button class="btn btn-g btn-xs" onclick="resumeAccount(${a.id})">Mở lại</button>` : ''}
         <button class="btn btn-r btn-xs" onclick="deleteAccount(${a.id})">Xoá</button></td></tr>`;
-  }).join('') || '<tr><td colspan="14" class="text-center text-slate-500 p-4">Chưa có tài khoản</td></tr>';
+  }).join('') || '<tr><td colspan="15" class="text-center text-slate-500 p-4">Chưa có tài khoản</td></tr>';
+}
+function setAccFilter(v) { $('#accFilter').value = v; renderAccounts(); }
+$('#accFilter').addEventListener('change', renderAccounts);
+$('#accSearch').addEventListener('input', () => debounce('accsearch', renderAccounts, 200));
+async function setAccountDM(id, v) { await act(() => api('POST', `/api/accounts/${id}`, {dm_autoreply: v}), v ? 'Đã bật tự trả lời DM' : 'Đã tắt tự trả lời DM'); }
+async function accBulk(action) {
+  let ids = selectedAccountIds();
+  if (!ids.length) {
+    if (!confirm('Chưa chọn tài khoản nào. Áp dụng cho TẤT CẢ tài khoản đang hiển thị?')) return;
+    ids = $$('.acc-cb').map(cb => parseInt(cb.value));
+  }
+  const r = await act(() => api('POST', '/api/accounts/bulk-action', {ids, action}));
+  if (r) { toast(T('Đã cập nhật {0} tài khoản', r.count), 'ok', {raw: true}); loadAccounts(); }
 }
 function fillAccountSelects() {
   $$('.account-select').forEach(sel => {
@@ -899,17 +1019,77 @@ async function loadGroups() {
   const tags = [...new Set(rows.map(g => g.tag).filter(Boolean))].sort();
   const ft = $('#gFilterTag'), cur = ft.value;
   ft.innerHTML = '<option value="">Tất cả tag</option>' + tags.map(t => `<option>${esc(t)}</option>`).join(''); ft.value = cur;
+  const fa = $('#gFilterAcc'), curA = fa.value;
+  fa.innerHTML = '<option value="">' + T('Tất cả tài khoản') + '</option><option value="none">' + T('— Chưa gán —') + '</option>' + ACCOUNTS.map(a => `<option value="${a.id}">#${a.id} ${esc([a.first_name, a.last_name].filter(Boolean).join(' ') || a.phone || a.session_name)}</option>`).join('');
+  fa.value = curA;
+  const ids = new Set(GROUPS.map(g => g.id));
+  [...G_SEL].forEach(id => { if (!ids.has(id)) G_SEL.delete(id); });
   renderGroups();
 }
 $('#gFilterTag').addEventListener('change', renderGroups);
+$('#gFilterAcc').addEventListener('change', renderGroups);
+$('#gFilterState').addEventListener('change', renderGroups);
+const G_SEL = new Set();
+function groupState(g, f) {
+  if (!f) return true;
+  if (f === 'ok') return g.enabled && g.can_send_messages && !isPaused(g.paused_until);
+  if (f === 'blocked') return !g.can_send_messages;
+  if (f === 'paused') return isPaused(g.paused_until);
+  if (f === 'off') return !g.enabled;
+  if (f === 'auto') return !!g.auto_mode;
+  return true;
+}
+function filteredGroups() {
+  const tag = $('#gFilterTag').value, q = $('#gSearch').value.toLowerCase(), acc = $('#gFilterAcc').value, st = $('#gFilterState').value;
+  return GROUPS.filter(g => (!tag || g.tag === tag) && (!q || (g.title || g.chat_ref || '').toLowerCase().includes(q))
+    && (!acc || (acc === 'none' ? !g.account_id : g.account_id === parseInt(acc))) && groupState(g, st));
+}
+function updateGroupBulkBar() {
+  $('#gBulkBar').classList.toggle('hidden', !G_SEL.size);
+  $('#gSelCount').textContent = T('Đã chọn {0} nhóm', G_SEL.size);
+  const vis = $$('.g-cb');
+  $('#gAll').checked = vis.length > 0 && vis.every(cb => cb.checked);
+}
+function groupToggle(id, on) { if (on) G_SEL.add(id); else G_SEL.delete(id); updateGroupBulkBar(); }
+function groupSelectNone() { G_SEL.clear(); $$('.g-cb').forEach(cb => { cb.checked = false; }); updateGroupBulkBar(); }
+$('#gAll').addEventListener('change', e => { $$('.g-cb').forEach(cb => { cb.checked = e.target.checked; groupToggle(parseInt(cb.value), cb.checked); }); });
+async function groupBulk(action) {
+  const ids = [...G_SEL];
+  if (!ids.length) return;
+  let value = null;
+  if (action === 'set_account') { value = $('#gBulkAcc').value; if (!value) return toast('Chọn tài khoản để gán', 'warn'); }
+  if (action === 'set_tag') value = $('#gBulkTagSet').value;
+  if (action === 'set_limit') value = $('#gBulkLimit').value;
+  if (action === 'auto_on' && !confirm('Đánh dấu các nhóm đã chọn là NỘI BỘ, cho phép gửi tự động không cần duyệt?')) return;
+  if (action === 'delete') {
+    if (!confirm(T('Xoá {0} nhóm khỏi danh sách theo dõi?', ids.length))) return;
+    value = confirm('Đồng thời cho tài khoản phụ trách RỜI nhóm trên Telegram? (OK = rời, Cancel = chỉ xoá khỏi hệ thống)');
+  }
+  const r = await act(() => api('POST', '/api/groups/bulk-action', {ids, action, value}));
+  if (!r) return;
+  const msg = {run: T('Đã bắt đầu phân tích {0} nhóm (kết quả ở Duyệt tin)', r.count), inspect: T('Đang kiểm tra quyền {0} nhóm...', r.count)}[action]
+    || T('Đã cập nhật {0} nhóm', r.count);
+  toast(msg, 'ok', {raw: true});
+  if (action === 'delete') G_SEL.clear();
+  loadGroups();
+}
+async function groupBulkSchedule() {
+  const ids = [...G_SEL];
+  if (!ids.length) return;
+  await loadSchedules();
+  showTab('schedules');
+  openSchedule(0, ids);
+}
 $('#gSearch').addEventListener('input', () => debounce('gsearch', renderGroups, 200));
 function renderGroups() {
-  const tag = $('#gFilterTag').value, q = $('#gSearch').value.toLowerCase();
-  const rows = GROUPS.filter(g => (!tag || g.tag === tag) && (!q || (g.title || g.chat_ref || '').toLowerCase().includes(q)));
+  const rows = filteredGroups();
+  $('#gCount').textContent = T('Hiển thị {0} / {1} nhóm', rows.length, GROUPS.length);
+  setTimeout(updateGroupBulkBar, 0);
   $('#gRows').innerHTML = rows.map(g => {
     const accOpts = '<option value="">— Chưa gán —</option>' + ACCOUNTS.map(a => `<option value="${a.id}" ${a.id === g.account_id ? 'selected' : ''}>#${a.id} ${esc([a.first_name, a.last_name].filter(Boolean).join(' ') || a.phone || a.session_name)}</option>`).join('');
     const perm = g.can_send_messages ? `<span class="text-green-700">✔ ${esc(g.permission_note || 'Gửi được')}</span>` : `<span class="text-red-600">✖ ${esc(g.permission_note || 'Không gửi được')}</span>`;
-    return `<tr>
+    return `<tr class="${G_SEL.has(g.id) ? 'bg-indigo-50' : ''}">
+      <td><input type="checkbox" class="g-cb" value="${g.id}" ${G_SEL.has(g.id) ? 'checked' : ''} onchange="groupToggle(${g.id}, this.checked); this.closest('tr').classList.toggle('bg-indigo-50', this.checked)"></td>
       <td>${g.id}</td>
       <td><div class="font-medium">${esc(g.title || g.chat_ref)}</div><div class="text-[11px] text-slate-500">${g.username ? '@' + esc(g.username) : esc(g.chat_ref)}</div>${g.pending_drafts ? badge(g.pending_drafts + ' chờ duyệt', 'bg-amber-100 text-amber-800') : ''}</td>
       <td><input class="inp w-32 text-xs" list="tagList" value="${esc(g.tag)}" onchange="updateGroup(${g.id}, {tag: this.value})"></td>
@@ -927,7 +1107,7 @@ function renderGroups() {
         <button class="btn btn-s btn-xs" onclick="openGroupAI(${g.id})" title="System Prompt / Whitelist riêng cho nhóm này">🧠 AI</button>
         ${isPaused(g.paused_until) || !g.can_send_messages ? `<button class="btn btn-g btn-xs" onclick="resumeGroup(${g.id})">Mở lại</button>` : ''}
         <button class="btn btn-r btn-xs" onclick="deleteGroup(${g.id})">Xoá</button></td></tr>`;
-  }).join('') || '<tr><td colspan="12" class="text-center text-slate-500 p-4">Chưa có nhóm</td></tr>';
+  }).join('') || '<tr><td colspan="13" class="text-center text-slate-500 p-4">Chưa có nhóm</td></tr>';
 }
 async function addGroup() {
   const body = {chat_ref: $('#gRef').value, account_id: parseInt($('#gAccount').value || '0'), tag: $('#gTag').value || null, join: $('#gJoin').checked, auto_mode: $('#gAuto').checked, daily_limit: $('#gLimit').value ? parseInt($('#gLimit').value) : null};
@@ -1064,6 +1244,31 @@ function exportLogs() {
   window.open('/api/logs/export?' + q, '_blank');
 }
 
+/* ---------------- tin nhắn riêng ---------------- */
+async function loadDM() {
+  const s = await act(() => api('GET', '/api/settings'));
+  if (s) $$('[data-dkey]').forEach(el => { const v = s[el.dataset.dkey] ?? ''; if (el.type === 'checkbox') el.checked = ['1', 'true', 'on'].includes(String(v).toLowerCase()); else el.value = v; });
+  loadDMRows();
+}
+async function loadDMRows() {
+  const rows = await act(() => api('GET', '/api/dm/replies'));
+  if (!rows) return;
+  $('#dmRows').innerHTML = rows.map(r => `<tr>
+    <td class="whitespace-nowrap">${esc(r.created_at)}</td><td data-no-i18n>${esc(r.account_label || ('#' + r.account_id))}</td>
+    <td data-no-i18n>${esc(r.user_name || '')}${r.username ? '<div class="text-slate-500">@' + esc(r.username) + '</div>' : ''}</td>
+    <td data-no-i18n><div class="clip">${esc(r.incoming_text)}</div></td><td data-no-i18n><div class="clip">${esc(r.reply_text)}</div></td>
+    <td>${sBadge(r.status)}${r.error ? '<div class="text-[11px] text-slate-500">' + esc(r.error) + '</div>' : ''}</td></tr>`).join('')
+    || `<tr><td colspan="6" class="text-center text-slate-500 p-4">${T('Chưa có tin nhắn nào được tự trả lời.')}</td></tr>`;
+}
+async function saveDM(btn) {
+  const body = {};
+  $$('[data-dkey]').forEach(el => { body[el.dataset.dkey] = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value; });
+  if (body.DM_AUTOREPLY_ENABLED === '1' && !confirm('Bật tự trả lời tin nhắn riêng cho các tài khoản đã tích cột DM?')) return;
+  const done = btnBusy(btn, T('⏳ Đang lưu...'));
+  const ok = await act(() => api('POST', '/api/dm/settings', body), 'Đã lưu cài đặt tin nhắn riêng');
+  done(ok ? T('✔ Đã lưu') : null);
+}
+
 /* ---------------- lịch gửi ---------------- */
 let SCHEDULES = [];
 async function loadSchedules() {
@@ -1091,9 +1296,9 @@ async function loadSchedules() {
       </tbody></table>
     </div>`).join('') || `<div class="bg-white rounded-lg shadow p-6 text-center text-slate-500">${T('Chưa có lịch gửi nào. Bấm «＋ Tạo lịch gửi» để bắt đầu.')}</div>`;
 }
-function openSchedule(id) {
+function openSchedule(id, preselect) {
   const p = SCHEDULES.find(x => x.id === id) || {name: '', templates: '', interval_min: 120, interval_max: 180, daily_limit: 6, respect_hours: 0, enabled: 1, targets: []};
-  const chosen = new Set((p.targets || []).map(t => t.group_id));
+  const chosen = new Set(preselect || (p.targets || []).map(t => t.group_id));
   const groups = GROUPS.map(g => `<label class="flex items-center gap-2 py-0.5"><input type="checkbox" class="schGroup" value="${g.id}" ${chosen.has(g.id) ? 'checked' : ''}>
       <span data-no-i18n>${esc(g.title || g.chat_ref)}</span>${g.can_send_messages ? '' : ' <span class="text-red-600 text-[11px]">(' + T('không gửi được') + ')</span>'}</label>`).join('')
     || `<div class="text-slate-500">${T('Chưa có nhóm nào, hãy thêm nhóm ở tab Nhóm trước.')}</div>`;

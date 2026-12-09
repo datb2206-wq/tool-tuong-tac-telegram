@@ -24,6 +24,7 @@ MỤC LỤC
   Bước 10. Duyệt và gửi câu trả lời
   Bước 11. Chạy tự động hằng ngày
   Bước 12. Lịch gửi - tự gửi mẫu tin soạn sẵn 24/24
+  Bước 13. Tự trả lời tin nhắn riêng (người lạ nhắn tới)
   Phần A.  Giải thích các mục trong tab Cài đặt
   Phần B.  Sao lưu, phục hồi, chuyển sang máy khác
   Phần C.  Lỗi thường gặp và cách xử lý
@@ -80,6 +81,7 @@ Trang quản lý có các tab:
    🌐 Proxy     - proxy cho từng tài khoản
    👥 Nhóm      - các nhóm Telegram cần hỗ trợ
    📢 Lịch gửi  - tự gửi mẫu tin soạn sẵn theo chu kỳ
+   💬 Tin nhắn riêng - tự trả lời người lạ nhắn tới tài khoản
    📜 Nhật ký   - lịch sử mọi hoạt động
    ⚙️ Cài đặt   - API Key, giới hạn, giờ hoạt động, sao lưu...
 
@@ -208,6 +210,16 @@ Các nút hữu ích trong tab Tài khoản:
    🤖 Check @SpamBot  - xem Telegram có đang hạn chế tài khoản không
    🪪 Đồng bộ hồ sơ   - đổi tên/username/bio/ảnh đại diện hàng loạt
    Ô giới hạn         - số tin tối đa tài khoản được gửi mỗi ngày
+   Cột "DM hôm nay"   - tick = tài khoản này được tự trả lời tin nhắn
+                        riêng (Bước 13), số bên cạnh = đã trả lời hôm nay
+
+Quản lý nhiều tài khoản (VD 30 tài khoản):
+   - Dòng thống kê phía trên bảng: Tổng / LIVE / Die / Tạm dừng /
+     LIMITED / Chưa proxy / Đang tắt. BẤM vào ô nào để lọc nhanh các
+     tài khoản đó (VD bấm "Chưa proxy" để xem TK nào cần gán proxy).
+   - Ô tìm kiếm: gõ số điện thoại, tên hoặc username.
+   - Tick ô đầu dòng để chọn nhiều tài khoản, rồi dùng các nút
+     "Với TK đã chọn": Bật / Tắt / Bật hoặc Tắt tự trả lời DM.
 
 
 ==================================================================
@@ -236,6 +248,18 @@ Nút ở mỗi nhóm:
    🧠 AI        - cấu hình AI riêng cho nhóm này (lời nhắc, chủ đề,
                   link tài liệu, chính sách link, reaction)
    Xoá          - bỏ theo dõi nhóm (có thể chọn cho tài khoản rời nhóm)
+
+Chọn NHIỀU nhóm 1 lúc:
+   - Tick ô đầu mỗi dòng (ô trên tiêu đề = chọn tất cả nhóm đang hiển
+     thị). Một thanh màu tím hiện ra với các nút áp dụng cho mọi nhóm
+     đã chọn:
+       ▶ Phân tích, 🛡 Kiểm tra quyền, Bật, Tắt, Mở lại,
+       Tự động bật/tắt, Gán tài khoản, Gán tag, Đặt giới hạn tin/ngày,
+       📢 Tạo lịch gửi cho các nhóm này, Xoá.
+   - Bộ lọc phía trên bảng: theo tag, theo TÀI KHOẢN phụ trách, theo
+     trạng thái (Gửi được / Không gửi được / Tạm dừng / Đang tắt /
+     Tự động). Mẹo: lọc theo 1 tài khoản -> tick ô tiêu đề -> "Gán tài
+     khoản" để chuyển cả loạt nhóm sang tài khoản khác.
 
 
 ==================================================================
@@ -356,6 +380,49 @@ An toàn: Lịch gửi dùng chung các lớp bảo vệ với phần trả lờ
   - Telegram báo FloodWait / spam / bị cấm -> tự tạm dừng tài khoản
     hoặc nhóm đó, giống phần trả lời AI.
 
+
+==================================================================
+BƯỚC 13. TỰ TRẢ LỜI TIN NHẮN RIÊNG (NGƯỜI LẠ NHẮN TỚI)
+==================================================================
+Khi có người nhắn riêng (inbox) cho tài khoản Telegram của bạn, phần
+mềm tự trả lời bằng mẫu tin bạn soạn sẵn. Hữu ích khi khách thấy tài
+khoản trong nhóm rồi nhắn riêng để hỏi.
+
+Cách bật:
+  1. Mở tab 💬 Tin nhắn riêng.
+  2. Ô "Mẫu tin trả lời": soạn nội dung. Có thể dùng:
+       {name}       -> tên người nhắn
+       {username}   -> @username của người nhắn
+       {Chào|Hi}    -> chọn ngẫu nhiên 1 từ
+     Nhiều mẫu: ngăn cách bằng một dòng chỉ có ---
+     Ví dụ:  Chào {name}, cảm ơn bạn đã nhắn tin! Bạn cần tư vấn
+             sản phẩm nào ạ?
+  3. Chỉnh các ô nếu cần (để mặc định là ổn):
+       Mỗi người chỉ trả lời 1 lần trong (giờ) ... mặc định 24
+       Bỏ qua tin cũ hơn (giờ) ...................... mặc định 12
+       Tối đa tin tự trả lời/ngày mỗi TK ............. mặc định 50
+       Kiểm tra hộp thư mỗi (giây) ................... mặc định 120
+       Chỉ trả lời người lạ (chưa có trong danh bạ) .. nên tick
+       Đánh dấu đã đọc trước khi trả lời ............. tuỳ bạn
+       Chỉ trả lời trong Giờ hoạt động ............... bỏ tick = 24/24
+  4. Tick "Bật" ở góc trên khung -> bấm "💾 Lưu cài đặt tin nhắn riêng".
+  5. Tab 👤 Tài khoản: cột "DM hôm nay" có ô tick ở mỗi tài khoản (mặc
+     định đều tick). Bỏ tick tài khoản nào KHÔNG muốn tự trả lời.
+
+Cách hoạt động:
+  - Phần mềm kiểm tra hộp thư của từng tài khoản mỗi ~2 phút, tìm cuộc
+    trò chuyện riêng có tin CHƯA ĐỌC mà tin cuối là của người kia.
+  - Không trả lời: bot, tin hệ thống Telegram, người trong danh bạ (nếu
+    tick "chỉ người lạ"), tin quá cũ, người đã được trả lời trong
+    khoảng thời gian chờ.
+  - Người nhắn đã chặn tài khoản / không cho nhắn tin -> ghi lỗi, không
+    thử lại liên tục.
+  - Bảng "Đã tự trả lời gần đây" bên phải: xem ai nhắn gì và đã trả lời
+    gì. Mọi lần trả lời cũng ghi vào tab 📜 Nhật ký (DM_REPLY).
+  - Telegram báo giới hạn (FloodWait/PeerFlood) -> tự tạm dừng tài
+    khoản đó như các chức năng khác.
+
+Lưu ý: phần mềm phải đang chạy (cửa sổ đen mở) thì mới tự trả lời được.
 
 ==================================================================
 PHẦN A. GIẢI THÍCH CÁC MỤC TRONG TAB CÀI ĐẶT

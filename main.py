@@ -37,6 +37,7 @@ from core.group_manager import GroupError, GroupManager
 from core.safety import AdminNotifier, CircuitBreaker
 from core.maintenance import Maintenance
 from core.scheduler import Scheduler, split_templates
+from core.dm_responder import DMResponder
 from core.worker import DRAFT_SELECT, Worker, links_allowed_by_rights, resolve_link_policy
 from database import (
     BASE_DIR, BACKUPS_DIR, DATA_DIR, DB_PATH, DEFAULT_SETTINGS, FROZEN, RESOURCE_DIR, SESSIONS_DIR,
@@ -91,6 +92,7 @@ async def lifespan(app: FastAPI):
     state.ai = AIEngine(db)
     state.worker = Worker(db, state.accounts, state.groups, state.ai, state.breaker, state.notifier)
     state.scheduler = Scheduler(db, state.accounts, state.groups, state.breaker, state.worker.working_hours_ok)
+    state.dm = DMResponder(db, state.accounts, state.breaker, state.worker.working_hours_ok)
     state.maintenance = Maintenance(db, state.accounts, state.groups, state.notifier, state.worker)
     state.engine_running = False
     state.engine_lock = asyncio.Lock()
@@ -153,6 +155,7 @@ async def start_engine() -> None:
             return
         await state.worker.start()
         await state.scheduler.start()
+        await state.dm.start()
         await state.maintenance.start()
         state.engine_running = True
 
@@ -163,6 +166,7 @@ async def stop_engine() -> None:
             return
         await state.maintenance.stop()
         await state.scheduler.stop()
+        await state.dm.stop()
         await state.worker.stop()
         state.engine_running = False
 
@@ -367,6 +371,7 @@ class AccountUpdatePayload(BaseModel):
     proxy_id: Optional[int] = None
     daily_limit: Optional[int] = None
     enabled: Optional[bool] = None
+    dm_autoreply: Optional[bool] = None
     set_proxy: bool = False
 
 
@@ -595,7 +600,9 @@ async def test_proxy(proxy_id: int) -> dict[str, Any]:
 ACCOUNT_SELECT = """
 SELECT a.id, a.session_name, a.phone, a.api_id, a.proxy_id, a.tg_user_id, a.first_name, a.last_name,
        a.username, a.bio, a.status, a.status_detail, a.spam_status, a.spam_detail, a.daily_limit, a.enabled,
-       a.paused_until, a.pause_reason, a.last_checked, a.created_at,
+       a.paused_until, a.pause_reason, a.last_checked, a.created_at, a.dm_autoreply,
+       (SELECT COUNT(*) FROM dm_replies r WHERE r.account_id=a.id AND r.status='SENT'
+          AND substr(r.created_at,1,10)=?) AS dm_today,
        p.name AS proxy_name, p.proxy_type AS proxy_type,
        (SELECT COUNT(*) FROM draft_replies d WHERE d.account_id=a.id AND d.status='SENT'
           AND substr(d.sent_at,1,10)=?) AS sent_today,
@@ -606,7 +613,7 @@ FROM accounts a LEFT JOIN proxies p ON p.id=a.proxy_id
 
 @app.get("/api/accounts")
 async def list_accounts() -> list[dict[str, Any]]:
-    return await db.fetchall(ACCOUNT_SELECT + " ORDER BY a.id DESC", (today_str(),))
+    return await db.fetchall(ACCOUNT_SELECT + " ORDER BY a.id DESC", (today_str(), today_str()))
 
 
 @app.post("/api/accounts/import")
@@ -715,6 +722,23 @@ async def sync_profile(
     return {"started": True, "count": len(id_list)}
 
 
+@app.post("/api/accounts/bulk-action")
+async def accounts_bulk_action(payload: dict[str, Any]) -> dict[str, Any]:
+    """Bật/tắt hàng loạt tài khoản hoặc chế độ tự trả lời tin nhắn riêng."""
+    ids = [int(i) for i in payload.get("ids") or [] if str(i).isdigit()]
+    if not ids:
+        raise ValueError("Chưa chọn tài khoản")
+    action = payload.get("action")
+    column = {"enable": ("enabled", 1), "disable": ("enabled", 0),
+              "dm_on": ("dm_autoreply", 1), "dm_off": ("dm_autoreply", 0)}.get(action)
+    if not column:
+        raise ValueError("Thao tác không hợp lệ")
+    marks = ",".join("?" * len(ids))
+    n = await db.update(f"UPDATE accounts SET {column[0]}=? WHERE id IN ({marks})", (column[1], *ids))
+    await hub.broadcast("account", {})
+    state.worker.wake()
+    return {"ok": True, "count": n}
+
 @app.post("/api/accounts/{account_id}")
 async def update_account(account_id: int, p: AccountUpdatePayload) -> dict[str, Any]:
     if not await db.get_account(account_id):
@@ -726,6 +750,8 @@ async def update_account(account_id: int, p: AccountUpdatePayload) -> dict[str, 
         fields["daily_limit"] = p.daily_limit if p.daily_limit > 0 else None
     if p.enabled is not None:
         fields["enabled"] = 1 if p.enabled else 0
+    if p.dm_autoreply is not None:
+        fields["dm_autoreply"] = 1 if p.dm_autoreply else 0
     if fields:
         await db.update_fields("accounts", account_id, fields)
     await hub.broadcast("account", {"id": account_id})
@@ -773,6 +799,69 @@ async def add_groups_bulk(p: GroupBulkAddPayload) -> dict[str, Any]:
 
     spawn(_run(), "bulk-add-groups")
     return {"started": True, "count": len(refs)}
+
+
+@app.post("/api/groups/bulk-action")
+async def groups_bulk_action(payload: dict[str, Any]) -> dict[str, Any]:
+    """Thao tác cho nhiều nhóm cùng lúc."""
+    ids = [int(i) for i in payload.get("ids") or [] if str(i).isdigit()]
+    if not ids:
+        raise ValueError("Chưa chọn nhóm")
+    action = payload.get("action")
+    value = payload.get("value")
+    simple = {
+        "enable": {"enabled": True}, "disable": {"enabled": False},
+        "auto_on": {"auto_mode": True}, "auto_off": {"auto_mode": False},
+        "set_account": {"account_id": value}, "set_tag": {"tag": value},
+        "set_limit": {"daily_limit": value},
+    }
+    if action in simple:
+        done = 0
+        for gid in ids:
+            try:
+                await state.groups.update_group(gid, simple[action])
+                done += 1
+            except (GroupError, HTTPException):
+                pass
+        state.worker.wake()
+        await hub.broadcast("group", {})
+        return {"ok": True, "count": done}
+    if action == "run":
+        started = sum(1 for gid in ids if state.worker.run_group_now(gid))
+        return {"ok": True, "count": started}
+    if action == "inspect":
+        async def _inspect() -> None:
+            for i, gid in enumerate(ids):
+                try:
+                    await state.groups.inspect_group(gid)
+                except (GroupError, AccountError) as exc:
+                    await log_activity(db, "INSPECT", level="WARNING", group_id=gid, status="FAILED", detail=str(exc))
+                if i < len(ids) - 1:
+                    await asyncio.sleep(2)
+        spawn(_inspect(), "bulk-inspect-groups")
+        return {"ok": True, "count": len(ids)}
+    if action == "resume":
+        for gid in ids:
+            await state.breaker.resume_group(gid)
+        state.worker.wake()
+        return {"ok": True, "count": len(ids)}
+    if action == "delete":
+        leave = bool(value)
+        async def _delete() -> None:
+            for gid in ids:
+                try:
+                    await state.groups.delete_group(gid, leave)
+                except Exception as exc:  # noqa: BLE001
+                    await log_activity(db, "DELETE_GROUP", level="WARNING", group_id=gid, status="FAILED", detail=str(exc))
+                if leave:
+                    await asyncio.sleep(3)
+            await hub.broadcast("group", {})
+        if leave:
+            spawn(_delete(), "bulk-delete-groups")
+        else:
+            await _delete()
+        return {"ok": True, "count": len(ids)}
+    raise ValueError("Thao tác không hợp lệ")
 
 
 @app.put("/api/groups/{group_id}")
@@ -1080,6 +1169,36 @@ async def update_canned(canned_id: int, payload: dict[str, Any]) -> dict[str, An
 @app.delete("/api/canned/{canned_id}")
 async def delete_canned(canned_id: int) -> dict[str, Any]:
     await db.update("DELETE FROM canned_replies WHERE id=?", (canned_id,))
+    return {"ok": True}
+
+
+# ------------------------------------------------------- tự trả lời tin nhắn riêng
+@app.get("/api/dm/replies")
+async def dm_replies(limit: int = 200) -> list[dict[str, Any]]:
+    return await db.fetchall(
+        """
+        SELECT r.*, COALESCE(a.first_name || COALESCE(' ' || a.last_name, ''), a.phone, a.session_name) AS account_label
+        FROM dm_replies r LEFT JOIN accounts a ON a.id=r.account_id
+        ORDER BY r.id DESC LIMIT ?
+        """, (max(1, min(1000, limit)),))
+
+
+@app.post("/api/dm/settings")
+async def dm_save_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    """Chỉ lưu các khoá DM_* (tách riêng khỏi form Cài đặt chung)."""
+    values = {k: str(v) for k, v in payload.items() if k.startswith("DM_") and k in DEFAULT_SETTINGS}
+    for key in ("DM_COOLDOWN_HOURS", "DM_MAX_AGE_HOURS", "DM_DAILY_LIMIT", "DM_POLL_SECONDS"):
+        if key in values:
+            try:
+                if int(float(values[key])) < 0:
+                    raise ValueError
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{key} phải là số nguyên không âm") from exc
+    if values.get("DM_AUTOREPLY_ENABLED") == "1" and not split_templates(
+            values.get("DM_TEMPLATES", await db.get_setting("DM_TEMPLATES"))):
+        raise ValueError("Nhập ít nhất 1 mẫu tin trả lời trước khi bật")
+    await db.set_settings(values)
+    state.dm.wake()
     return {"ok": True}
 
 

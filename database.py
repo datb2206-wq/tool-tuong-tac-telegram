@@ -84,6 +84,16 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "GROUP_DAILY_LIMIT": "5",
     "ACCOUNT_SEND_GAP_SECONDS": "90",
     "SCHEDULE_ACCOUNT_DAILY_LIMIT": "40",   # Lịch gửi: tối đa tin/ngày mỗi tài khoản (0 = không giới hạn)
+    # Tự trả lời tin nhắn riêng (người lạ nhắn tới tài khoản)
+    "DM_AUTOREPLY_ENABLED": "0",
+    "DM_TEMPLATES": "",                 # nhiều mẫu ngăn cách bằng dòng '---'; hỗ trợ {name} {username} và {a|b}
+    "DM_ONLY_STRANGERS": "1",           # 1 = chỉ trả lời người chưa có trong danh bạ
+    "DM_COOLDOWN_HOURS": "24",          # mỗi người chỉ được trả lời 1 lần trong N giờ
+    "DM_MAX_AGE_HOURS": "12",           # bỏ qua tin chưa đọc cũ hơn N giờ
+    "DM_DAILY_LIMIT": "50",             # tối đa tin tự trả lời/ngày mỗi tài khoản (0 = không giới hạn)
+    "DM_POLL_SECONDS": "120",           # chu kỳ kiểm tra hộp thư mỗi tài khoản (giây, tối thiểu 30)
+    "DM_MARK_READ": "1",                # đánh dấu đã đọc trước khi trả lời
+    "DM_RESPECT_HOURS": "0",            # 1 = chỉ trả lời trong Giờ hoạt động
     "TYPING_MIN_SECONDS": "3",
     "TYPING_MAX_SECONDS": "8",
     "DRAFT_EXPIRE_HOURS": "6",
@@ -290,6 +300,20 @@ CREATE TABLE IF NOT EXISTS scheduled_sends (
     sent_at     TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS dm_replies (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id    INTEGER,
+    user_id       INTEGER NOT NULL,
+    user_name     TEXT,
+    username      TEXT,
+    incoming_text TEXT,
+    reply_text    TEXT,
+    status        TEXT NOT NULL,
+    error         TEXT,
+    created_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_dm_replies ON dm_replies(account_id, user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_sched_sends ON scheduled_sends(account_id, group_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_drafts_status ON draft_replies(status);
 CREATE INDEX IF NOT EXISTS idx_drafts_sent ON draft_replies(account_id, group_id, sent_at);
@@ -335,6 +359,10 @@ class Database:
         for col in ("allow_links", "reactions_enabled"):
             if col not in cols:
                 await self._conn.execute(f"ALTER TABLE groups ADD COLUMN {col} INTEGER")
+        # Bật/tắt tự trả lời tin nhắn riêng theo từng tài khoản (mặc định bật, công tắc chung ở cài đặt).
+        acc_cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(accounts)")}
+        if "dm_autoreply" not in acc_cols:
+            await self._conn.execute("ALTER TABLE accounts ADD COLUMN dm_autoreply INTEGER NOT NULL DEFAULT 1")
         await self._conn.commit()
 
         # Sinh AUTH_SECRET ngẫu nhiên lần đầu để ký cookie phiên đăng nhập.
