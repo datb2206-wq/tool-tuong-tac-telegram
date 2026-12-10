@@ -225,6 +225,21 @@ Quản lý nhiều tài khoản (VD 30 tài khoản):
 ==================================================================
 BƯỚC 8. THÊM NHÓM CẦN HỖ TRỢ
 ==================================================================
+CÁCH NHANH NHẤT - lấy TẤT CẢ nhóm tài khoản đang tham gia:
+  1. Tab 👥 Nhóm -> bấm nút "📥 Lấy nhóm từ tài khoản".
+  2. Chọn tài khoản -> bấm "🔍 Tải danh sách nhóm". Phần mềm hiện mọi
+     nhóm tài khoản đó đang ở trên Telegram (kèm số thành viên).
+  3. Nhóm chưa có trong phần mềm được tick sẵn. Nhóm ghi "✔ đã có" là
+     đã thêm rồi - phần mềm tự ghi nhận tài khoản này cũng đang ở nhóm
+     đó (để dùng cho Lịch gửi), KHÔNG cần tick. Chỉ tick nhóm "đã có"
+     khi muốn đổi tài khoản PHỤ TRÁCH (tài khoản AI trả lời) sang tài
+     khoản này.
+     Có ô "Tìm nhóm...", nút Chọn tất cả / Bỏ chọn, ô Tag (tuỳ chọn).
+  4. Bấm "＋ Thêm nhóm đã chọn". Mỗi nhóm mất vài giây để kiểm tra
+     quyền, danh sách nhóm tự cập nhật dần.
+  (Kênh chỉ hiện nếu tài khoản là chủ/admin được đăng bài.)
+
+CÁCH THÊM TỪNG NHÓM BẰNG LINK (khi tài khoản chưa vào nhóm):
 1. Lấy link nhóm trên Telegram (máy tính hoặc điện thoại):
    - Nhóm công khai: dùng @username của nhóm, hoặc link t.me/tennhom
    - Nhóm riêng tư: mở nhóm -> bấm vào TÊN NHÓM ở trên cùng ->
@@ -309,10 +324,27 @@ cửa mới gửi. Muốn gửi ngay khi test: tạm bỏ tick ô đó trong Cà
 ==================================================================
 BƯỚC 11. CHẠY TỰ ĐỘNG HẰNG NGÀY
 ==================================================================
-Bật công tắc "Worker phân tích" ở GÓC TRÊN BÊN PHẢI.
-Phần mềm sẽ tự quét các nhóm theo chu kỳ (mặc định 30-60 phút/lần,
-ngẫu nhiên cho tự nhiên), AI soạn bản nháp, bạn chỉ việc vào tab
-📝 Duyệt tin để duyệt.
+AI CHỈ TỰ CHẠY CHO TÀI KHOẢN BẠN BẬT (mặc định TẮT ở mọi tài khoản):
+  1. Tab 👤 Tài khoản -> cột "AI tự động": tick 🤖 ở tài khoản muốn AI
+     tự đọc nhóm và soạn trả lời. Nhiều tài khoản: tick chọn rồi bấm
+     "🤖 Bật AI tự phân tích" / "🤖 Tắt AI tự phân tích".
+  2. Bật công tắc "Worker phân tích" ở GÓC TRÊN BÊN PHẢI (công tắc
+     tổng - tắt ô này là AI ngừng tự chạy ở mọi tài khoản).
+Phần mềm sẽ tự quét các nhóm của tài khoản đã bật AI theo chu kỳ (mặc
+định 30-60 phút/lần, ngẫu nhiên cho tự nhiên), AI soạn bản nháp, bạn
+chỉ việc vào tab 📝 Duyệt tin để duyệt.
+Nút "▶ Phân tích" ở từng nhóm vẫn chạy được bất cứ lúc nào (bấm tay).
+
+GEMINI HẾT LƯỢT (lỗi 429 RESOURCE_EXHAUSTED):
+  Gói miễn phí của Gemini giới hạn số lượt mỗi ngày (VD 20 lượt/ngày
+  với gemini-3.6-flash). Khi hết lượt, phần mềm tự TẠM DỪNG AI tới lúc
+  Google cho dùng lại (thường là sang ngày mới), chỉ báo 1 dòng vàng
+  "Gemini đã hết lượt miễn phí..." thay vì báo đỏ liên tục.
+  Cách khắc phục:
+    - Chỉ bật AI cho ít tài khoản / ít nhóm cần thiết.
+    - Tăng chu kỳ quét ở tab Cài đặt để tốn ít lượt hơn.
+    - Hoặc bật thanh toán (gói trả phí) cho API key ở Google AI Studio.
+    - Đổi sang API key khác ở tab Cài đặt -> AI chạy lại ngay.
 
 Công tắc "Tự động gửi (nhóm nội bộ)": cho phép gửi KHÔNG CẦN DUYỆT,
 chỉ áp dụng cho nhóm đã tick "Tự động (nội bộ)". Chỉ nên dùng cho nhóm
@@ -337,9 +369,16 @@ Cách tạo:
   1. Mở tab 📢 Lịch gửi -> bấm "＋ Tạo lịch gửi".
   2. ① Tên lịch: đặt tên dễ nhớ, VD "Thông báo khuyến mãi".
   3. ② Tài khoản gửi:
-       - Chọn 1 tài khoản cụ thể (👤) = lịch này CHỈ chạy tài khoản đó.
-         Danh sách nhóm bên dưới tự lọc, chỉ còn các nhóm tài khoản đó
-         đang phụ trách.
+       - Chọn 1 tài khoản cụ thể (👤) = lịch này CHỈ gửi bằng tài khoản
+         đó. Danh sách nhóm bên dưới tự lọc, chỉ còn các nhóm tài khoản
+         đó đang tham gia.
+         Nhiều tài khoản cùng ở 1 nhóm vẫn chạy được: mỗi tài khoản tạo
+         1 lịch với kịch bản riêng, tin gửi đúng bằng tài khoản của lịch.
+         VD: 12 nhóm, 10 tài khoản cùng tham gia cả 12 nhóm -> tạo 10
+         lịch, mỗi lịch chọn 1 tài khoản + tick cả 12 nhóm + 1 kịch bản.
+         Phần mềm tự đọc tài khoản nào đang ở nhóm nào (khi mở phần mềm
+         và mỗi 6 tiếng). Tài khoản mới vào nhóm mà chưa thấy nhóm trong
+         danh sách: bấm nút 🔄 cạnh ô "Tài khoản gửi" để đọc lại ngay.
        - "👥 Tất cả tài khoản" = mỗi nhóm gửi bằng tài khoản phụ trách
          của nhóm đó (chọn ở tab Nhóm).
      Muốn mỗi tài khoản chạy nội dung riêng: tạo mỗi tài khoản 1 lịch.
@@ -380,8 +419,8 @@ Cách tạo:
 Ô lọc tài khoản cạnh nút ↻ ở đầu tab: chọn 1 tài khoản để chỉ xem các
 lịch của tài khoản đó (tiện khi chạy 30 tài khoản). Bảng của mỗi lịch
 có cột "Tài khoản gửi" cho biết nhóm nào gửi bằng tài khoản nào.
-Nếu sau này bạn chuyển nhóm sang tài khoản khác, lịch riêng của tài
-khoản cũ sẽ bỏ qua nhóm đó (trạng thái ghi rõ lý do).
+Nếu tài khoản của lịch đã rời nhóm, nhóm đó được bỏ qua trong vòng
+(trạng thái ghi rõ lý do).
 Lịch mới bắt đầu gửi sau khoảng 30 giây. Nút "⚡ Gửi ngay 1 lượt" =
 gửi ngay nhóm kế tiếp của vòng, không chờ.
 

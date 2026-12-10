@@ -149,6 +149,25 @@ async def license_info(force: bool = False) -> lic.LicenseInfo:
     return info
 
 
+async def _member_sync_loop() -> None:
+    """Định kỳ đọc danh sách nhóm của mọi tài khoản để biết tài khoản nào đang ở nhóm nào (cho Lịch gửi)."""
+    import random as _r
+    await asyncio.sleep(90)  # chờ các tài khoản kết nối xong
+    while True:
+        accs = await db.fetchall(
+            "SELECT id FROM accounts WHERE enabled=1 AND status='LIVE' AND (paused_until IS NULL OR paused_until < ?)",
+            (now_str(),))
+        for a in accs:
+            try:
+                await state.groups.list_account_dialogs(int(a["id"]))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Không đồng bộ được nhóm của tài khoản %s: %s", a["id"], exc)
+            await asyncio.sleep(_r.uniform(8, 20))
+        await asyncio.sleep(6 * 3600)
+
+
 async def start_engine() -> None:
     async with state.engine_lock:
         if state.engine_running:
@@ -157,6 +176,7 @@ async def start_engine() -> None:
         await state.scheduler.start()
         await state.dm.start()
         await state.maintenance.start()
+        state.member_task = asyncio.create_task(_member_sync_loop(), name="member-sync")
         state.engine_running = True
 
 
@@ -165,6 +185,11 @@ async def stop_engine() -> None:
         if not state.engine_running:
             return
         await state.maintenance.stop()
+        task = getattr(state, "member_task", None)
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            state.member_task = None
         await state.scheduler.stop()
         await state.dm.stop()
         await state.worker.stop()
@@ -373,6 +398,7 @@ class AccountUpdatePayload(BaseModel):
     enabled: Optional[bool] = None
     dm_autoreply: Optional[bool] = None
     dm_templates: Optional[str] = None  # kịch bản tự trả lời riêng; "" = dùng mẫu chung
+    ai_auto: Optional[bool] = None  # AI tự phân tích các nhóm của tài khoản này
     set_proxy: bool = False
 
 
@@ -601,7 +627,7 @@ async def test_proxy(proxy_id: int) -> dict[str, Any]:
 ACCOUNT_SELECT = """
 SELECT a.id, a.session_name, a.phone, a.api_id, a.proxy_id, a.tg_user_id, a.first_name, a.last_name,
        a.username, a.bio, a.status, a.status_detail, a.spam_status, a.spam_detail, a.daily_limit, a.enabled,
-       a.paused_until, a.pause_reason, a.last_checked, a.created_at, a.dm_autoreply, a.dm_templates,
+       a.paused_until, a.pause_reason, a.last_checked, a.created_at, a.dm_autoreply, a.dm_templates, a.ai_auto,
        (SELECT COUNT(*) FROM dm_replies r WHERE r.account_id=a.id AND r.status='SENT'
           AND substr(r.created_at,1,10)=?) AS dm_today,
        p.name AS proxy_name, p.proxy_type AS proxy_type,
@@ -731,7 +757,8 @@ async def accounts_bulk_action(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Chưa chọn tài khoản")
     action = payload.get("action")
     column = {"enable": ("enabled", 1), "disable": ("enabled", 0),
-              "dm_on": ("dm_autoreply", 1), "dm_off": ("dm_autoreply", 0)}.get(action)
+              "dm_on": ("dm_autoreply", 1), "dm_off": ("dm_autoreply", 0),
+              "ai_on": ("ai_auto", 1), "ai_off": ("ai_auto", 0)}.get(action)
     if not column:
         raise ValueError("Thao tác không hợp lệ")
     marks = ",".join("?" * len(ids))
@@ -753,6 +780,9 @@ async def update_account(account_id: int, p: AccountUpdatePayload) -> dict[str, 
         fields["enabled"] = 1 if p.enabled else 0
     if p.dm_autoreply is not None:
         fields["dm_autoreply"] = 1 if p.dm_autoreply else 0
+    if p.ai_auto is not None:
+        fields["ai_auto"] = 1 if p.ai_auto else 0
+        state.worker.wake()
     if p.dm_templates is not None:
         fields["dm_templates"] = p.dm_templates.strip()[:20000] or None
     if fields:
@@ -784,6 +814,12 @@ async def list_groups() -> list[dict[str, Any]]:
 @app.post("/api/groups")
 async def add_group(p: GroupAddPayload) -> dict[str, Any]:
     return await state.groups.add_group(p.chat_ref, p.account_id, p.tag, p.join, p.auto_mode, p.daily_limit)
+
+
+@app.get("/api/accounts/{account_id}/dialogs")
+async def account_dialogs(account_id: int) -> list[dict[str, Any]]:
+    """Mọi nhóm tài khoản đang tham gia trên Telegram (để chọn thêm vào phần mềm)."""
+    return await state.groups.list_account_dialogs(account_id)
 
 
 @app.post("/api/groups/bulk")
@@ -1240,7 +1276,9 @@ async def _schedule_set_targets(post_id: int, group_ids: list[Any], account_id: 
     ids = {int(g) for g in group_ids or [] if str(g).strip().lstrip("-").isdigit()}
     if account_id:
         # Lịch chạy riêng 1 tài khoản: chỉ giữ các nhóm mà tài khoản đó đang phụ trách.
-        own = {r["id"] for r in await db.fetchall("SELECT id FROM groups WHERE account_id=?", (account_id,))}
+        own = {r["id"] for r in await db.fetchall(
+            "SELECT id FROM groups WHERE account_id=? UNION SELECT group_id FROM account_groups WHERE account_id=?",
+            (account_id, account_id))}
         ids &= own
     if not ids:
         raise ValueError("Chọn ít nhất 1 nhóm nhận tin" + (" thuộc tài khoản đã chọn" if account_id else ""))
@@ -1262,13 +1300,14 @@ async def list_schedules() -> list[dict[str, Any]]:
         p["template_count"] = len(split_templates(p["templates"]))
         p["targets"] = await db.fetchall(
             """
-            SELECT t.group_id, t.next_run_at, t.last_status, g.title AS group_title, g.account_id,
+            SELECT t.group_id, t.next_run_at, t.last_status, g.title AS group_title,
+                   COALESCE(?, g.account_id) AS account_id,
                    (COALESCE(t.done_round, 0) >= ?) AS round_done,
                    (SELECT COUNT(*) FROM scheduled_sends s WHERE s.post_id=t.post_id AND s.group_id=t.group_id
                       AND substr(s.sent_at,1,10)=?) AS sent_today
             FROM scheduled_targets t LEFT JOIN groups g ON g.id=t.group_id
             WHERE t.post_id=? ORDER BY t.group_id
-            """, (p["round_no"], today, p["id"]))
+            """, (p["account_id"], p["round_no"], today, p["id"]))
         p["round_sent"] = sum(1 for t in p["targets"] if t["round_done"])
         p["sent_today"] = sum(int(t["sent_today"] or 0) for t in p["targets"])
         p["sent_total"] = int(await db.fetchval(

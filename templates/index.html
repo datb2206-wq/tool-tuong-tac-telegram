@@ -170,13 +170,15 @@
       <button class="btn btn-s btn-xs" onclick="accBulk('disable')">⏸ Tắt</button>
       <button class="btn btn-s btn-xs" onclick="accBulk('dm_on')">💬 Bật tự trả lời DM</button>
       <button class="btn btn-s btn-xs" onclick="accBulk('dm_off')">💬 Tắt tự trả lời DM</button>
+      <button class="btn btn-s btn-xs" onclick="accBulk('ai_on')">🤖 Bật AI tự phân tích</button>
+      <button class="btn btn-s btn-xs" onclick="accBulk('ai_off')">🤖 Tắt AI tự phân tích</button>
     </div>
   </div>
   <div class="text-xs text-slate-500 mb-2">Thao tác hàng loạt áp dụng cho các tài khoản được chọn (không chọn = tất cả).</div>
   <div class="bg-white rounded-lg shadow overflow-auto max-h-[70vh]">
     <table class="tbl w-full text-xs"><thead><tr class="text-left">
       <th><input type="checkbox" id="accAll"></th><th>ID</th><th>SĐT / Session</th><th>Tên hiển thị</th><th>Username</th><th>Bio</th>
-      <th>Proxy</th><th>Live/Die</th><th>@SpamBot</th><th>Tạm dừng</th><th>Gửi hôm nay / Giới hạn</th><th>Nhóm</th><th title="Tự trả lời tin nhắn riêng">DM hôm nay</th><th>Bật</th><th></th>
+      <th>Proxy</th><th>Live/Die</th><th>@SpamBot</th><th>Tạm dừng</th><th>Gửi hôm nay / Giới hạn</th><th>Nhóm</th><th title="Tự trả lời tin nhắn riêng">DM hôm nay</th><th title="AI tự đọc và soạn trả lời trong các nhóm của tài khoản này">AI tự động</th><th>Bật</th><th></th>
     </tr></thead><tbody id="accRows"></tbody></table>
   </div>
 </section>
@@ -254,6 +256,7 @@
     </select>
     <input id="gSearch" class="inp" placeholder="Tìm theo tên...">
     <span id="gCount" class="text-xs text-slate-500"></span>
+    <button class="btn btn-p" onclick="openImportGroups()">📥 Lấy nhóm từ tài khoản</button>
     <button class="btn btn-s" onclick="inspectAll()">🛡 Kiểm tra quyền tất cả</button>
     <button class="btn btn-s" onclick="loadGroups()">↻</button>
   </div>
@@ -878,15 +881,17 @@ function renderAccounts() {
       <td>${a.sent_today} / <input class="inp w-14 text-xs" type="number" placeholder="mặc định" value="${a.daily_limit ?? ''}" onchange="setAccountLimit(${a.id}, this.value)"></td>
       <td>${a.group_count}</td>
       <td class="whitespace-nowrap"><label class="flex items-center gap-1" title="Tự trả lời tin nhắn riêng"><input type="checkbox" ${a.dm_autoreply ? 'checked' : ''} onchange="setAccountDM(${a.id}, this.checked)"> ${a.dm_today || 0}</label></td>
+      <td><label class="flex items-center gap-1" title="AI tự đọc và soạn trả lời trong các nhóm của tài khoản này"><input type="checkbox" ${a.ai_auto ? 'checked' : ''} onchange="setAccountAI(${a.id}, this.checked)"> 🤖</label></td>
       <td><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="setAccountEnabled(${a.id}, this.checked)"></td>
       <td class="whitespace-nowrap">
         ${isPaused(a.paused_until) || a.status !== 'LIVE' ? `<button class="btn btn-g btn-xs" onclick="resumeAccount(${a.id})">Mở lại</button>` : ''}
         <button class="btn btn-r btn-xs" onclick="deleteAccount(${a.id})">Xoá</button></td></tr>`;
-  }).join('') || '<tr><td colspan="15" class="text-center text-slate-500 p-4">Chưa có tài khoản</td></tr>';
+  }).join('') || '<tr><td colspan="16" class="text-center text-slate-500 p-4">Chưa có tài khoản</td></tr>';
 }
 function setAccFilter(v) { $('#accFilter').value = v; renderAccounts(); }
 $('#accFilter').addEventListener('change', renderAccounts);
 $('#accSearch').addEventListener('input', () => debounce('accsearch', renderAccounts, 200));
+async function setAccountAI(id, v) { await act(() => api('POST', `/api/accounts/${id}`, {ai_auto: v}), v ? 'Đã bật AI tự phân tích cho tài khoản này' : 'Đã tắt AI tự phân tích cho tài khoản này'); }
 async function setAccountDM(id, v) { await act(() => api('POST', `/api/accounts/${id}`, {dm_autoreply: v}), v ? 'Đã bật tự trả lời DM' : 'Đã tắt tự trả lời DM'); }
 async function accBulk(action) {
   let ids = selectedAccountIds();
@@ -1098,6 +1103,71 @@ async function groupBulk(action) {
   toast(msg, 'ok', {raw: true});
   if (action === 'delete') G_SEL.clear();
   loadGroups();
+}
+/* ---- lấy toàn bộ nhóm tài khoản đang tham gia ---- */
+let IMP_LIST = [], IMP_SEL = new Set();
+function openImportGroups() {
+  const cur = parseInt(($('#gFilterAcc') || {}).value || '0');
+  const opts = ACCOUNTS.map(a => `<option value="${a.id}" ${a.id === cur ? 'selected' : ''}>${esc(accShort(a.id))} · ${a.status}</option>`).join('');
+  openModal(`
+    <div class="text-lg font-bold mb-1">📥 ${T('Lấy nhóm từ tài khoản')}</div>
+    <div class="text-xs text-slate-500 mb-2">${T('Hiện mọi nhóm mà tài khoản đang tham gia trên Telegram. Tick nhóm muốn quản lý rồi bấm Thêm, tài khoản này sẽ là tài khoản phụ trách các nhóm đó.')}</div>
+    <div class="flex flex-wrap gap-2 items-center text-sm">
+      <select id="impAcc" class="inp flex-1 min-w-[220px]" data-no-i18n><option value="">${T('— Chọn tài khoản —')}</option>${opts}</select>
+      <button class="btn btn-p" onclick="impLoad(this)">🔍 ${T('Tải danh sách nhóm')}</button>
+    </div>
+    <div id="impBody" class="mt-3 text-sm text-slate-500">${T('Chọn tài khoản rồi bấm «Tải danh sách nhóm».')}</div>`);
+}
+async function impLoad(btn) {
+  const acc = parseInt($('#impAcc').value || '0');
+  if (!acc) { toast(T('Chọn tài khoản trước'), 'warn'); return; }
+  const done = btnBusy(btn, T('⏳ Đang tải...'));
+  const rows = await act(() => api('GET', `/api/accounts/${acc}/dialogs`));
+  done(null);
+  if (!rows) return;
+  IMP_LIST = rows; IMP_SEL = new Set(rows.filter(r => !r.group_id).map(r => r.peer_id));
+  const nNew = rows.filter(r => !r.group_id).length;
+  $('#impBody').innerHTML = `
+    <div class="flex flex-wrap items-center gap-2 text-slate-700">
+      <b>${T('{0} nhóm', rows.length)}</b> <span class="text-xs">(${T('{0} nhóm chưa có trong phần mềm', nNew)})</span>
+      <input id="impSearch" class="inp flex-1 min-w-[140px]" placeholder="${T('Tìm nhóm...')}" oninput="impRender()">
+      <button class="btn btn-s btn-xs" onclick="impPickAll(true)">${T('Chọn tất cả')}</button>
+      <button class="btn btn-s btn-xs" onclick="impPickAll(false)">${T('Bỏ chọn')}</button>
+    </div>
+    <div id="impRows" class="border rounded p-2 max-h-[45vh] overflow-auto mt-2"></div>
+    <div class="flex flex-wrap items-center gap-2 mt-3">
+      <input id="impTag" class="inp w-40" placeholder="${T('Tag (tuỳ chọn)')}">
+      <span id="impCount" class="text-indigo-700 font-medium"></span>
+      <button class="btn btn-s ml-auto" onclick="closeModal()">${T('Huỷ')}</button>
+      <button class="btn btn-p" onclick="impAdd(this)">＋ ${T('Thêm nhóm đã chọn')}</button>
+    </div>`;
+  impRender();
+}
+function impVisible() {
+  const q = ($('#impSearch').value || '').trim().toLowerCase();
+  return IMP_LIST.filter(r => !q || (r.title + ' ' + (r.username || '')).toLowerCase().includes(q));
+}
+function impRender() {
+  const acc = parseInt($('#impAcc').value || '0');
+  const kinds = {group: T('nhóm thường'), supergroup: T('siêu nhóm'), channel: T('kênh')};
+  $('#impRows').innerHTML = impVisible().map(r => {
+    const note = r.group_id ? (r.group_account_id === acc ? `<span class="text-green-700">✔ ${T('đã có')}</span>`
+      : `<span class="text-slate-600">✔ ${T('đã có · phụ trách: {0} · tài khoản này đã được ghi nhận để dùng cho Lịch gửi (tick = đổi tài khoản phụ trách sang tài khoản này)', accShort(r.group_account_id) || T('chưa gán tài khoản'))}</span>`) : '';
+    return `<label class="flex items-center gap-2 py-0.5"><input type="checkbox" ${IMP_SEL.has(r.peer_id) ? 'checked' : ''} onchange="impPick(${r.peer_id}, this.checked)">
+      <span data-no-i18n>${esc(r.title)}</span>${r.username ? ` <span class="text-[11px] text-slate-400" data-no-i18n>@${esc(r.username)}</span>` : ''}
+      <span class="text-[11px] text-slate-500">${kinds[r.kind] || r.kind}${r.members ? ' · ' + r.members : ''}</span> <span class="text-[11px]">${note}</span></label>`;
+  }).join('') || `<div class="text-slate-500">${T('Tài khoản chưa tham gia nhóm nào.')}</div>`;
+  $('#impCount').textContent = T('(đã chọn {0})', IMP_SEL.size);
+}
+function impPick(id, v) { if (v) IMP_SEL.add(id); else IMP_SEL.delete(id); $('#impCount').textContent = T('(đã chọn {0})', IMP_SEL.size); }
+function impPickAll(v) { impVisible().forEach(r => { if (v) IMP_SEL.add(r.peer_id); else IMP_SEL.delete(r.peer_id); }); impRender(); }
+async function impAdd(btn) {
+  const acc = parseInt($('#impAcc').value || '0');
+  const picked = IMP_LIST.filter(r => IMP_SEL.has(r.peer_id));
+  if (!picked.length) { toast(T('Chưa chọn nhóm nào'), 'warn'); return; }
+  const refs = picked.map(r => r.username ? '@' + r.username : String(r.peer_id)).join('\n');
+  const r = await act(() => api('POST', '/api/groups/bulk', {refs, account_id: acc, tag: $('#impTag').value || null, join: false}));
+  if (r) { toast(T('Đang thêm {0} nhóm, danh sách sẽ tự cập nhật (mỗi nhóm vài giây)', r.count), 'ok'); closeModal(); }
 }
 async function groupBulkSchedule() {
   const ids = [...G_SEL];
@@ -1393,18 +1463,19 @@ function openSchedule(id, preselect) {
   if (!id && preselect && preselect.length) {
     // Chọn từ tab Nhóm: nếu mọi nhóm cùng 1 tài khoản thì tự chọn tài khoản đó.
     const owners = new Set(GROUPS.filter(g => SCH_CHOSEN.has(g.id)).map(g => g.account_id));
-    if (owners.size === 1) acc = [...owners][0] || '';
+    if (owners.size === 1) acc = [...owners][0] || '';  // gợi ý: tài khoản phụ trách chung của các nhóm đã chọn
   }
   if (!acc && !id && $('#schFilterAcc') && $('#schFilterAcc').value) acc = parseInt($('#schFilterAcc').value);
   const accOpts = `<option value="">👥 ${T('Tất cả tài khoản (mỗi nhóm gửi bằng tài khoản phụ trách)')}</option>` + ACCOUNTS.map(a => {
-    const n = GROUPS.filter(g => g.account_id === a.id).length;
+    const n = GROUPS.filter(g => schIsMember(g, a.id)).length;
     return `<option value="${a.id}" ${a.id === acc ? 'selected' : ''}>👤 ${esc(accShort(a.id))} · ${a.status} · ${T('{0} nhóm', n)}</option>`;
   }).join('');
   openModal(`
     <div class="text-lg font-bold mb-2">${id ? T('Sửa lịch gửi') : T('Tạo lịch gửi')}</div>
     <div class="grid grid-cols-2 gap-2 text-sm">
       <label class="block">① Tên lịch<input id="schName" class="inp w-full" value="${esc(p.name)}" placeholder="VD: Thông báo khuyến mãi"></label>
-      <label class="block">② Tài khoản gửi<select id="schAcc" class="inp w-full" onchange="schRenderGroups()" data-no-i18n>${accOpts}</select></label>
+      <label class="block">② Tài khoản gửi<div class="flex gap-1"><select id="schAcc" class="inp w-full" onchange="schRenderGroups()" data-no-i18n>${accOpts}</select>
+        <button type="button" class="btn btn-s" title="${T('Đọc lại danh sách nhóm tài khoản này đang tham gia trên Telegram')}" onclick="schSyncAcc(this)">🔄</button></div></label>
     </div>
     <div class="text-sm mt-3 font-semibold flex flex-wrap items-center gap-2">③ Gửi vào các nhóm <span id="schCount" class="text-indigo-700"></span>
       <input id="schSearch" class="inp flex-1 min-w-[120px] font-normal" placeholder="Tìm nhóm..." oninput="schRenderGroups()">
@@ -1438,20 +1509,36 @@ function openSchedule(id, preselect) {
 function schVisibleGroups() {
   const acc = parseInt($('#schAcc').value || '0');
   const q = ($('#schSearch').value || '').trim().toLowerCase();
-  return GROUPS.filter(g => (!acc || g.account_id === acc) && (!q || (g.title || g.chat_ref || '').toLowerCase().includes(q)));
+  return GROUPS.filter(g => (!acc || schIsMember(g, acc)) && (!q || (g.title || g.chat_ref || '').toLowerCase().includes(q)));
+}
+function schIsMember(g, acc) {
+  return g.account_id === acc || String(g.member_ids || '').split(',').includes(String(acc));
 }
 function schRenderGroups() {
   const acc = parseInt($('#schAcc').value || '0');
   const list = schVisibleGroups();
   $('#schGroups').innerHTML = list.map(g => `<label class="flex items-center gap-2 py-0.5"><input type="checkbox" class="schGroup" value="${g.id}" ${SCH_CHOSEN.has(g.id) ? 'checked' : ''} onchange="schPick(${g.id}, this.checked)">
       <span data-no-i18n>${esc(g.title || g.chat_ref)}</span>${acc ? '' : ` <span class="text-[11px] text-slate-400" data-no-i18n>${esc(accShort(g.account_id) || T('chưa gán tài khoản'))}</span>`}${g.can_send_messages ? '' : ' <span class="text-red-600 text-[11px]">(' + T('không gửi được') + ')</span>'}</label>`).join('')
-    || `<div class="text-slate-500">${acc ? T('Tài khoản này chưa phụ trách nhóm nào. Gán nhóm cho tài khoản ở tab Nhóm.') : T('Chưa có nhóm nào, hãy thêm nhóm ở tab Nhóm trước.')}</div>`;
+    || `<div class="text-slate-500">${acc ? T('Chưa thấy nhóm nào của tài khoản này. Bấm nút 🔄 cạnh ô tài khoản để đọc lại danh sách nhóm tài khoản đang tham gia.') : T('Chưa có nhóm nào, hãy thêm nhóm ở tab Nhóm trước.')}</div>`;
   schUpdateCount();
+}
+async function schSyncAcc(btn) {
+  const acc = parseInt($('#schAcc').value || '0');
+  if (!acc) { toast(T('Chọn 1 tài khoản trước'), 'warn'); return; }
+  const done = btnBusy(btn, '⏳');
+  const rows = await act(() => api('GET', `/api/accounts/${acc}/dialogs`));
+  if (rows) {
+    const g = await act(() => api('GET', '/api/groups')); if (g) GROUPS = g;
+    schRenderGroups();
+    const n = rows.filter(r => r.group_id).length, extra = rows.length - n;
+    toast(T('Tài khoản này đang ở {0} nhóm đã có trong phần mềm', n) + (extra ? ' · ' + T('{0} nhóm khác chưa thêm (thêm ở tab Nhóm → 📥 Lấy nhóm từ tài khoản)', extra) : ''), 'ok');
+  }
+  done(null);
 }
 function schPick(gid, v) { if (v) SCH_CHOSEN.add(gid); else SCH_CHOSEN.delete(gid); schUpdateCount(); }
 function schChosenIds() {
   const acc = parseInt($('#schAcc').value || '0');
-  return GROUPS.filter(g => SCH_CHOSEN.has(g.id) && (!acc || g.account_id === acc)).map(g => g.id);
+  return GROUPS.filter(g => SCH_CHOSEN.has(g.id) && (!acc || schIsMember(g, acc))).map(g => g.id);
 }
 function schUpdateCount() { $('#schCount').textContent = T('(đã chọn {0})', schChosenIds().length); }
 function schSelectAll(v) { schVisibleGroups().forEach(g => { if (v) SCH_CHOSEN.add(g.id); else SCH_CHOSEN.delete(g.id); }); schRenderGroups(); }

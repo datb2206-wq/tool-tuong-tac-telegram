@@ -126,7 +126,8 @@ SELECT g.*,
        a.status AS account_status,
        (SELECT COUNT(*) FROM draft_replies d WHERE d.group_id=g.id AND d.status='SENT'
           AND substr(d.sent_at,1,10)=?) AS sent_today,
-       (SELECT COUNT(*) FROM draft_replies d WHERE d.group_id=g.id AND d.status='PENDING') AS pending_drafts
+       (SELECT COUNT(*) FROM draft_replies d WHERE d.group_id=g.id AND d.status='PENDING') AS pending_drafts,
+       (SELECT GROUP_CONCAT(ag.account_id) FROM account_groups ag WHERE ag.group_id=g.id) AS member_ids
 FROM groups g
 LEFT JOIN accounts a ON a.id = g.account_id
 """
@@ -406,6 +407,67 @@ class GroupManager:
         raise GroupError("Đối tượng không phải nhóm/kênh")
 
     # ----------------------------------------------------------------- CRUD
+    async def list_account_dialogs(self, account_id: int) -> list[dict[str, Any]]:
+        """Liệt kê mọi nhóm (và kênh tài khoản được đăng) mà tài khoản đang tham gia trên Telegram."""
+        acc = await self.db.get_account(account_id)
+        if not acc:
+            raise GroupError("Tài khoản không tồn tại")
+        try:
+            async with self.accounts.lock(account_id):
+                client = await self.accounts.get_client(account_id)
+                dialogs = await client.get_dialogs(limit=1000, ignore_migrated=True)
+        except errors.RPCError as exc:
+            await self.breaker.handle(exc, account_id=account_id, context="Lấy danh sách nhóm của tài khoản")
+            raise GroupError(f"Lỗi Telegram: {exc}") from exc
+        except AccountError as exc:
+            raise GroupError(str(exc)) from exc
+        existing = {r["tg_chat_id"]: r for r in await self.db.fetchall(
+            "SELECT id, tg_chat_id, account_id FROM groups")}
+        out: list[dict[str, Any]] = []
+        member_of: set[int] = set()
+        for d in dialogs:
+            e = d.entity
+            if isinstance(e, types.Chat):
+                if e.deactivated or getattr(e, "left", False):
+                    continue
+                kind = "group"
+            elif isinstance(e, types.Channel):
+                if e.left:
+                    continue
+                if e.megagroup or e.gigagroup:
+                    kind = "supergroup"
+                elif e.creator or (e.admin_rights and e.admin_rights.post_messages):
+                    kind = "channel"  # kênh: chỉ lấy kênh tài khoản có quyền đăng
+                else:
+                    continue
+            else:
+                continue
+            peer_id = utils.get_peer_id(e)
+            ex = existing.get(peer_id)
+            if ex:
+                member_of.add(int(ex["id"]))
+            out.append({
+                "peer_id": peer_id,
+                "title": d.name or getattr(e, "title", "") or str(peer_id),
+                "username": getattr(e, "username", None),
+                "kind": kind,
+                "members": getattr(e, "participants_count", None),
+                "group_id": ex["id"] if ex else None,
+                "group_account_id": ex["account_id"] if ex else None,
+            })
+        # Ghi nhận tài khoản đang ở những nhóm đã có trong phần mềm (để Lịch gửi dùng tài khoản này gửi được).
+        for gid in member_of:
+            await self.db.update("INSERT OR IGNORE INTO account_groups(account_id, group_id) VALUES (?,?)", (account_id, gid))
+        stale = await self.db.fetchall(
+            "SELECT ag.group_id FROM account_groups ag JOIN groups g ON g.id = ag.group_id "
+            "WHERE ag.account_id=? AND COALESCE(g.account_id, 0) <> ?", (account_id, account_id))
+        for r in stale:
+            if int(r["group_id"]) not in member_of:  # tài khoản đã rời nhóm
+                await self.db.update("DELETE FROM account_groups WHERE account_id=? AND group_id=?", (account_id, r["group_id"]))
+        if member_of or stale:
+            await hub.broadcast("group", {})
+        return out
+
     async def add_group(
         self,
         chat_ref: str,
@@ -456,6 +518,7 @@ class GroupManager:
                 f"INSERT INTO groups({columns}) VALUES ({placeholders})",
                 [tg_chat_id, shift_str(random.uniform(60, 300)), now_str(), *fields.values()],
             )
+        await self.db.update("INSERT OR IGNORE INTO account_groups(account_id, group_id) VALUES (?,?)", (account_id, group_id))
         await log_activity(
             self.db, "ADD_GROUP", account_id=account_id, group_id=group_id, status="OK",
             detail=f"{perms['title']} | {perms['permission_note']}",

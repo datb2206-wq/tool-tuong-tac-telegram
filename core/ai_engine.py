@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Optional
 
@@ -55,6 +56,45 @@ class ChatMessage:
 
 class AIError(Exception):
     pass
+
+
+class AIQuotaError(AIError):
+    """Gemini báo hết hạn mức (429 RESOURCE_EXHAUSTED). retry_after = số giây nên chờ."""
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _fmt_wait(seconds: float) -> str:
+    seconds = int(max(0, seconds))
+    h, m = divmod(seconds // 60, 60)
+    return f"{h} giờ {m} phút" if h else (f"{m} phút" if m else f"{seconds} giây")
+
+
+def _quota_error(exc: Exception) -> AIQuotaError | None:
+    """Nhận diện lỗi hết hạn mức và đọc thời gian chờ Gemini gợi ý."""
+    text = str(exc)
+    if getattr(exc, "code", None) != 429 and "RESOURCE_EXHAUSTED" not in text:
+        return None
+    wait = 60.0
+    m = re.search(r"retryDelay'?\"?:\s*'?\"?(\d+(?:\.\d+)?)s", text)
+    if m:
+        wait = float(m.group(1))
+    else:
+        m = re.search(r"retry in ((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)", text)
+        if m:
+            parts = dict((u, float(v)) for v, u in re.findall(r"([\d.]+)([hms])", m.group(1)))
+            wait = parts.get("h", 0) * 3600 + parts.get("m", 0) * 60 + parts.get("s", 0) or 60.0
+    per_day = "PerDay" in text or "per day" in text.lower()
+    if per_day:
+        msg = f"Gemini đã hết lượt miễn phí trong ngày. AI tự tạm dừng, dùng lại sau khoảng {_fmt_wait(wait)}."
+    else:
+        msg = f"Gemini báo gọi quá nhanh (hết hạn mức theo phút). AI tạm dừng khoảng {_fmt_wait(wait)}."
+    lim = re.search(r"limit:\s*(\d+)", text)
+    if lim and per_day:
+        msg += f" (Gói hiện tại: {lim.group(1)} lượt/ngày — nâng cấp gói trả phí ở Google AI Studio để dùng nhiều hơn.)"
+    return AIQuotaError(msg, wait + 30)
 
 
 HARD_RULES = """
@@ -137,6 +177,21 @@ class AIEngine:
         self.db = db
         self._client: genai.Client | None = None
         self._client_key = ""
+        self.quota_until: datetime | None = None  # Gemini hết hạn mức → không gọi API tới mốc này
+        self.quota_message = ""
+
+    def quota_paused(self) -> bool:
+        return self.quota_until is not None and datetime.now() < self.quota_until
+
+    def _check_quota(self) -> None:
+        if self.quota_paused():
+            left = (self.quota_until - datetime.now()).total_seconds()  # type: ignore[operator]
+            raise AIQuotaError(self.quota_message or f"AI đang tạm dừng do hết hạn mức Gemini, còn {_fmt_wait(left)}", left)
+
+    def _on_quota(self, err: AIQuotaError) -> AIQuotaError:
+        self.quota_until = datetime.now() + timedelta(seconds=err.retry_after)
+        self.quota_message = str(err)
+        return err
 
     async def _get_client(self) -> genai.Client:
         key = (await self.db.get_setting("GEMINI_API_KEY")).strip()
@@ -145,6 +200,7 @@ class AIEngine:
         if self._client is None or key != self._client_key:
             self._client = genai.Client(api_key=key)
             self._client_key = key
+            self.quota_until = None  # đổi API key → bỏ tạm dừng do hết hạn mức
         return self._client
 
     @staticmethod
@@ -261,6 +317,7 @@ class AIEngine:
             thinking_config=genai_types.ThinkingConfig(thinking_budget=1024),
         )
         client = await self._get_client()
+        self._check_quota()
         response = None
         last_error: Exception | None = None
         for attempt in range(3):
@@ -273,6 +330,9 @@ class AIEngine:
             except genai_errors.APIError as exc:
                 last_error = exc
                 code = getattr(exc, "code", None)
+                quota = _quota_error(exc)
+                if quota and (quota.retry_after > 90 or attempt >= 1):
+                    raise self._on_quota(quota) from exc
                 if code in (429, 500, 502, 503, 504) and attempt < 2:
                     await asyncio.sleep(5 * (2 ** attempt))
                     continue
@@ -372,6 +432,7 @@ class AIEngine:
             reply: str = Field(description="câu trả lời đã dịch sang ngôn ngữ đó")
 
         client = await self._get_client()
+        self._check_quota()
         model = (await self.db.get_setting("GEMINI_MODEL")) or "gemini-3.5-flash"
         prompt = (
             "Detect the language of INCOMING MESSAGE. Then translate REPLY TEMPLATE into that language, "
@@ -392,6 +453,9 @@ class AIEngine:
                 timeout=40,
             )
         except genai_errors.APIError as exc:
+            quota = _quota_error(exc)
+            if quota:
+                raise self._on_quota(quota) from exc
             raise AIError(f"Gemini API lỗi {getattr(exc, 'code', '')}: {exc}") from exc
         except asyncio.TimeoutError as exc:
             raise AIError("Gemini API quá thời gian phản hồi") from exc

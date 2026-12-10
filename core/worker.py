@@ -12,7 +12,7 @@ from typing import Any
 from telethon import errors, types, utils
 
 from core.account_manager import AccountError, AccountManager
-from core.ai_engine import AIDecision, AIEngine, AIError, ChatMessage, ReplyAction, parse_emojis
+from core.ai_engine import AIDecision, AIEngine, AIError, AIQuotaError, ChatMessage, ReplyAction, parse_emojis
 from core.events import hub, log_activity
 from core.group_manager import GroupError, GroupManager, links_allowed_by_rights  # noqa: F401 (re-export)
 from core.safety import AdminNotifier, CircuitBreaker, account_ready, group_ready, is_paused
@@ -82,6 +82,7 @@ class Worker:
         self.accounts = accounts
         self.groups = groups
         self.ai = ai
+        self._quota_logged: Any = None
         self.breaker = breaker
         self.notifier = notifier
         self._stop = asyncio.Event()
@@ -152,7 +153,9 @@ class Worker:
     async def _scan_loop(self) -> None:
         while not self._stop.is_set():
             try:
-                if await self.db.get_bool("WORKER_ENABLED") and await self.working_hours_ok():
+                # Gemini hết hạn mức → không quét (đỡ tốn lượt đọc Telegram và tránh báo lỗi liên tục).
+                if (await self.db.get_bool("WORKER_ENABLED") and await self.working_hours_ok()
+                        and not self.ai.quota_paused()):
                     max_parallel = max(1, await self.db.get_int("MAX_PARALLEL_GROUPS", 3))
                     now = now_str()
                     due = await self.db.fetchall(
@@ -162,7 +165,7 @@ class Worker:
                         WHERE g.enabled = 1 AND g.can_send_messages = 1
                           AND (g.paused_until IS NULL OR g.paused_until < ?)
                           AND (g.next_check_at IS NULL OR g.next_check_at <= ?)
-                          AND a.enabled = 1 AND a.status = 'LIVE'
+                          AND a.enabled = 1 AND a.status = 'LIVE' AND COALESCE(a.ai_auto, 0) = 1
                           AND (a.paused_until IS NULL OR a.paused_until < ?)
                         ORDER BY COALESCE(g.next_check_at, '') ASC
                         """,
@@ -374,6 +377,14 @@ class Worker:
                 reference_url=reference_url,
                 reaction_emojis=reaction_emojis,
             )
+        except AIQuotaError as exc:
+            # Chỉ báo 1 lần cho mỗi đợt tạm dừng, không báo đỏ liên tục cho từng nhóm.
+            if self._quota_logged != self.ai.quota_until:
+                self._quota_logged = self.ai.quota_until
+                await log_activity(self.db, "AI", level="WARNING", account_id=account_id, group_id=group_id,
+                                   status="QUOTA", detail=str(exc))
+            await self._schedule_next(group_id)
+            return {"status": "AI_ERROR", "reason": str(exc)}
         except AIError as exc:
             await log_activity(self.db, "ANALYZE", level="ERROR", account_id=account_id, group_id=group_id,
                                status="AI_ERROR", detail=str(exc))

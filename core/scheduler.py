@@ -192,11 +192,9 @@ class Scheduler:
         if not ok:
             await self._set(row, now_str(), f"Bỏ qua: {why}")
             return "skip"
-        if post.get("account_id") and group.get("account_id") != post["account_id"]:
-            await self._set(row, now_str(),
-                            f"Nhóm không còn thuộc tài khoản #{post['account_id']} của lịch này: bỏ qua")
-            return "skip"
-        account = await self.db.get_account(group["account_id"]) if group.get("account_id") else None
+        # Lịch chọn tài khoản riêng → gửi bằng đúng tài khoản đó; ngược lại dùng tài khoản phụ trách của nhóm.
+        sender_id = post.get("account_id") or group.get("account_id")
+        account = await self.db.get_account(sender_id) if sender_id else None
         ok, why = account_ready(account)
         if not ok:
             await self._set(row, now_str(), "Bỏ qua: " + (why if account else "Nhóm chưa gán tài khoản phụ trách"))

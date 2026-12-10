@@ -308,6 +308,14 @@ CREATE TABLE IF NOT EXISTS scheduled_sends (
     sent_at     TEXT NOT NULL
 );
 
+-- Tài khoản nào đang là thành viên nhóm nào (nhiều tài khoản có thể cùng ở 1 nhóm).
+-- groups.account_id vẫn là tài khoản PHỤ TRÁCH (AI trả lời); bảng này cho Lịch gửi chọn tài khoản gửi.
+CREATE TABLE IF NOT EXISTS account_groups (
+    account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    group_id    INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, group_id)
+);
+
 CREATE TABLE IF NOT EXISTS dm_replies (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id    INTEGER,
@@ -386,6 +394,13 @@ class Database:
         if "done_round" not in st_cols:
             await self._conn.execute("ALTER TABLE scheduled_targets ADD COLUMN done_round INTEGER NOT NULL DEFAULT 0")
         # Tự trả lời tin nhắn riêng: kịch bản riêng cho từng tài khoản (trống = dùng mẫu chung).
+        # AI tự phân tích theo từng tài khoản (mặc định TẮT: chỉ chạy cho tài khoản được bật).
+        if "ai_auto" not in acc_cols:
+            await self._conn.execute("ALTER TABLE accounts ADD COLUMN ai_auto INTEGER NOT NULL DEFAULT 0")
+        # Tài khoản phụ trách luôn được tính là thành viên nhóm.
+        await self._conn.execute(
+            "INSERT OR IGNORE INTO account_groups(account_id, group_id) "
+            "SELECT account_id, id FROM groups WHERE account_id IS NOT NULL")
         if "dm_templates" not in acc_cols:
             await self._conn.execute("ALTER TABLE accounts ADD COLUMN dm_templates TEXT")
         await self._conn.commit()
