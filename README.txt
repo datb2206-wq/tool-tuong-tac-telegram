@@ -251,7 +251,15 @@ NHÓM CÓ NHIỀU CHỦ ĐỀ (Topics - VD nhóm có mục "Chợ", "Hỏi đáp
      tin và CHỈ đăng (AI trả lời + Lịch gửi) trong chủ đề này.
   Nhóm đã thêm trước đó (hiện "📌 Chủ đề: General (chung)" màu cam):
   làm lại bước 1-2 với link chủ đề, phần mềm tự cập nhật (không tạo
-  nhóm trùng). Muốn quay về General: thêm lại bằng @username của nhóm.
+  nhóm trùng). Muốn quay về General: thêm lại bằng link t.me/tennhom/1.
+  Thêm lại nhóm bằng @username / "📥 Lấy nhóm từ tài khoản" / thêm hàng
+  loạt KHÔNG làm mất chủ đề đã chọn.
+  Lịch gửi báo lỗi ở nhóm chủ đề: xem cột Trạng thái (ghi rõ mã lỗi
+  Telegram + cách sửa). Thường gặp:
+   - TOPIC_CLOSED / nhóm đang đăng vào General -> thêm lại nhóm bằng
+     link chủ đề cần đăng, kiểm tra có dòng "📌 Chủ đề: ...".
+   - CHAT_GUEST_SEND_FORBIDDEN -> tài khoản gửi chưa tham gia nhóm:
+     vào nhóm bằng tài khoản đó trên Telegram.
 
 CÁCH THÊM TỪNG NHÓM BẰNG LINK (khi tài khoản chưa vào nhóm):
 1. Lấy link nhóm trên Telegram (máy tính hoặc điện thoại):

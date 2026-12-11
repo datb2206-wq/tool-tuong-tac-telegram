@@ -27,6 +27,30 @@ logger = logging.getLogger("crm.scheduler")
 
 GAP_FLOOR = 15  # giây: giãn cách tối thiểu giữa 2 nhóm trong 1 vòng
 NETWORK_ERRORS: tuple[type[BaseException], ...] = (ConnectionError, OSError, asyncio.TimeoutError)
+
+# Mã lỗi Telegram hay gặp khi đăng nhóm → giải thích ngắn + cách xử lý (hiện ở cột Trạng thái).
+TG_HINTS = {
+    "TOPIC_CLOSED": "chủ đề này đang đóng, nhóm chỉ cho đăng ở chủ đề khác → thêm lại nhóm bằng link chủ đề cần đăng",
+    "TOPIC_DELETED": "chủ đề đã bị xoá → thêm lại nhóm bằng link chủ đề mới",
+    "CHAT_GUEST_SEND_FORBIDDEN": "tài khoản chưa tham gia nhóm → vào nhóm bằng tài khoản này rồi bấm 🔄",
+    "CHAT_WRITE_FORBIDDEN": "tài khoản không có quyền gửi tin trong nhóm/chủ đề này",
+    "CHAT_SEND_PLAIN_FORBIDDEN": "nhóm không cho gửi tin chữ",
+    "CHAT_RESTRICTED": "nhóm đang hạn chế gửi tin",
+    "USER_BANNED_IN_CHANNEL": "tài khoản bị cấm gửi tin (bị nhóm hoặc Telegram hạn chế)",
+    "CHANNEL_PRIVATE": "tài khoản không còn trong nhóm (bị kick hoặc nhóm riêng tư)",
+    "CHAT_ADMIN_REQUIRED": "chỉ admin được đăng ở đây",
+    "PEER_ID_INVALID": "tài khoản chưa tham gia nhóm → vào nhóm bằng tài khoản này rồi bấm 🔄",
+}
+
+
+def tg_error_text(exc: Exception, group: dict[str, Any] | None = None) -> str:
+    code = str(getattr(exc, "message", "") or type(exc).__name__).upper()
+    hint = TG_HINTS.get(code, "")
+    if not hint and "TOPIC" in code:
+        hint = "lỗi chủ đề → thêm lại nhóm bằng link chủ đề cần đăng (VD t.me/tennhom/123)"
+    if group is not None and not group.get("topic_id") and group.get("topic_title") == "General" and "TOPIC" not in code:
+        hint = (hint + "; " if hint else "") + "nhóm có nhiều Chủ đề mà đang đăng vào General → thêm lại nhóm bằng link chủ đề cần đăng"
+    return f"{code}: {hint}" if hint else code
 _SPIN = re.compile(r"\{([^{}]*\|[^{}]*)\}")
 _SEP = re.compile(r"^\s*-{3,}\s*$", re.M)
 
@@ -252,7 +276,7 @@ class Scheduler:
                                              context=f"Lịch gửi «{post['name']}»")
             await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
                                status="FAILED", reply_text=text, detail=f"Lịch «{post['name']}»: {kind} — {exc}"[:300])
-            await self._set(row, now_str(), f"Lỗi {kind}: bỏ qua vòng này")
+            await self._set(row, now_str(), f"Lỗi Telegram {tg_error_text(exc, group)} (bỏ qua vòng này)")
             return "skip"
         except (AccountError, GroupError) as exc:
             await self._set(row, now_str(), f"Bỏ qua: {exc}")

@@ -543,7 +543,9 @@ class GroupManager:
             raise GroupError(str(exc)) from exc
 
         tg_chat_id = utils.get_peer_id(entity)
-        existing = await self.db.fetchone("SELECT id FROM groups WHERE tg_chat_id=?", (tg_chat_id,))
+        existing = await self.db.fetchone(
+            "SELECT id, chat_ref, tag, auto_mode, daily_limit, topic_id, topic_title FROM groups WHERE tg_chat_id=?",
+            (tg_chat_id,))
         fields = {
             "chat_ref": chat_ref.strip(),
             "title": perms["title"],
@@ -563,6 +565,18 @@ class GroupManager:
         }
         if existing:
             group_id = existing["id"]
+            # Thêm lại nhóm đã có bằng @username / ID (VD "Lấy nhóm từ tài khoản", thêm hàng loạt) mà KHÔNG kèm
+            # link chủ đề → giữ nguyên chủ đề đã chọn trước đó (không tự quay về General) và link chủ đề cũ.
+            if not topic_numbers(chat_ref) and existing["topic_id"]:
+                fields.update(topic_id=existing["topic_id"], topic_title=existing["topic_title"],
+                              chat_ref=existing["chat_ref"])
+            # Không ghi đè tag / giới hạn / chế độ tự động đã đặt khi lần thêm lại không chỉ định.
+            if not fields["tag"]:
+                fields["tag"] = existing["tag"]
+            if daily_limit is None:
+                fields["daily_limit"] = existing["daily_limit"]
+            if not auto_mode:
+                fields["auto_mode"] = existing["auto_mode"]
             await self.db.update_fields("groups", group_id, fields)
         else:
             columns = ", ".join(["tg_chat_id", "next_check_at", "created_at", *fields.keys()])
