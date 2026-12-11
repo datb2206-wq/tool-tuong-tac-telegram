@@ -375,7 +375,8 @@ class Worker:
                 pinned_text=pinned_text,
                 messages=messages,
                 new_since_id=last_seen,
-                override_system_prompt=group.get("ai_system_prompt"),
+                override_system_prompt=(group.get("ai_system_prompt") or "").strip()
+                or (account.get("ai_prompt") or "").strip() or None,
                 override_whitelist=group.get("ai_whitelist"),
                 override_blacklist=group.get("ai_blacklist"),
                 allow_links=allow_links,

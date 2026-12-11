@@ -409,6 +409,9 @@ class Database:
             await self._conn.execute("ALTER TABLE groups ADD COLUMN topic_title TEXT")
         if "dm_templates" not in acc_cols:
             await self._conn.execute("ALTER TABLE accounts ADD COLUMN dm_templates TEXT")
+        # Kịch bản AI riêng cho từng tài khoản (dùng cho mọi nhóm của tài khoản; trống = System Prompt chung).
+        if "ai_prompt" not in acc_cols:
+            await self._conn.execute("ALTER TABLE accounts ADD COLUMN ai_prompt TEXT")
         await self._conn.commit()
 
         # Sinh AUTH_SECRET ngẫu nhiên lần đầu để ký cookie phiên đăng nhập.

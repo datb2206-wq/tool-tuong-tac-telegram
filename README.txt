@@ -310,6 +310,42 @@ gửi. Khi test, hãy nhắn câu hỏi bằng MỘT TÀI KHOẢN KHÁC.
      xử lý; hãy duyệt hoặc bỏ qua bản nháp đó rồi phân tích lại.
    - "không có tin nhắn mới" -> chưa có gì mới kể từ lần trước.
 
+CHECKLIST TEST AI NHANH (làm theo đúng thứ tự, khoảng 5 phút):
+  a) Tạo 1 nhóm test riêng 2 người: tài khoản A (đăng nhập trong
+     phần mềm) + tài khoản B (Telegram trên điện thoại của bạn).
+     ĐỪNG test trong nhóm của người khác (dễ bị ban).
+  b) Tab 👥 Nhóm -> "📥 Lấy nhóm từ tài khoản" (chọn A) -> tick nhóm
+     test -> Thêm. Cột "Bật" phải được tick.
+  c) Tab 👤 Tài khoản -> tick "🤖 AI tự động" ở tài khoản A.
+  d) Tab ⚙️ Cài đặt -> ô "System Prompt" ghi shop bán gì, bảng giá,
+     cách chốt đơn -> bấm Lưu (cuối trang). VD:
+       Bạn là nhân viên shop bán tài khoản AI. Trả lời ngắn gọn,
+       thân thiện, xưng "shop". Bảng giá:
+       - ChatGPT Plus 1 tháng: 120k, bảo hành full
+       - Gemini Pro 6 tháng: 250k
+       Khách muốn mua thì mời nhắn riêng cho shop để chốt đơn.
+     (Không có bảng giá, AI chỉ trả lời chung chung.)
+     MỖI TÀI KHOẢN 1 KỊCH BẢN RIÊNG: tab 👤 Tài khoản -> cột 🤖 -> nút
+     "📝 Kịch bản chung" -> viết kịch bản cho tài khoản đó -> 💾 Lưu
+     (nút đổi thành "📝 Kịch bản riêng"). AI dùng kịch bản này cho TẤT
+     CẢ các nhóm của tài khoản. Để trống = dùng System Prompt chung.
+     Thứ tự ưu tiên: kịch bản riêng của NHÓM (nút AI ở tab Nhóm) >
+     kịch bản riêng của TÀI KHOẢN > System Prompt chung.
+  e) Dùng tài khoản B nhắn vào nhóm test: "Shop còn acc ChatGPT Plus
+     không, giá bao nhiêu ạ?"
+  f) Tab 👥 Nhóm -> "▶ Phân tích" -> chờ thông báo "AI đã soạn bản
+     nháp" -> "📝 Mở Duyệt tin" -> sửa nếu cần -> "✅ Duyệt gửi".
+  g) Mở Telegram: tài khoản A đã trả lời đúng tin của B. XONG.
+
+  Muốn phần mềm TỰ quét không cần bấm tay: bật "Worker phân tích" ở
+  thanh trên cùng. Lưu ý ô "Tối thiểu tin mới để phân tích" (Cài đặt,
+  mặc định 5): nhóm phải có đủ chừng đó tin mới thì worker mới phân
+  tích. Khi test nhóm 2 người, tạm đặt 1 và chu kỳ 5-10 phút; dùng thật
+  thì trả lại 5 và 30-60 phút cho đỡ tốn lượt Gemini (gói miễn phí
+  khoảng 20 lượt/ngày).
+  KHÔNG tick cột "Tự động" ở tab Nhóm khi chưa test kỹ: tick + bật
+  "Tự động gửi (nhóm nội bộ)" = AI gửi thẳng, không qua duyệt.
+
 AI tự trả lời bằng ĐÚNG NGÔN NGỮ của nhóm (nhóm tiếng Anh -> trả lời
 tiếng Anh, nhóm tiếng Việt -> tiếng Việt...).
 

@@ -775,5 +775,14 @@
  "Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).": "Grup ini punya Topik. Untuk memposting hanya di 1 topik, tambahkan lagi grup dengan link topik itu (mis. t.me/namagrup/123).",
  "Chủ đề: General (chung)": "Topik: General (umum)",
  "Đã thêm: {0}{1} – {2}": "Ditambahkan: {0}{1} – {2}",
- "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Topik #{0} tidak ditemukan di grup ini (periksa link topik)"
+ "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Topik #{0} tidak ditemukan di grup ini (periksa link topik)",
+ "Kịch bản riêng": "Skrip sendiri",
+ "Kịch bản chung": "Skrip umum",
+ "Kịch bản AI riêng cho mọi nhóm của tài khoản này": "Skrip AI sendiri untuk semua grup akun ini",
+ "Kịch bản AI riêng": "Skrip AI sendiri",
+ "AI dùng kịch bản này khi trả lời trong TẤT CẢ các nhóm của tài khoản này (shop bán gì, bảng giá, giọng văn, cách chốt đơn). Để trống = dùng System Prompt chung ở tab Cài đặt. Nhóm nào có System Prompt riêng (nút AI ở tab Nhóm) thì nhóm đó ưu tiên dùng của nhóm.": "AI memakai skrip ini saat membalas di SEMUA grup akun ini (jual apa, harga, gaya bahasa, cara closing). Kosong = pakai System Prompt umum di Pengaturan. Grup yang punya System Prompt sendiri (tombol AI di tab Grup) memakai milik grup lebih dulu.",
+ "Chép System Prompt chung vào để sửa": "Salin System Prompt umum untuk diedit",
+ "Dùng kịch bản chung": "Pakai skrip umum",
+ "Đã lưu kịch bản AI riêng": "Skrip AI sendiri disimpan",
+ "Tài khoản sẽ dùng kịch bản chung": "Akun akan memakai skrip umum"
 }

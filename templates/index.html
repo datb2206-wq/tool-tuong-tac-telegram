@@ -883,7 +883,8 @@ function renderAccounts() {
       <td>${a.sent_today} / <input class="inp w-14 text-xs" type="number" placeholder="mặc định" value="${a.daily_limit ?? ''}" onchange="setAccountLimit(${a.id}, this.value)"></td>
       <td>${a.group_count}</td>
       <td class="whitespace-nowrap"><label class="flex items-center gap-1" title="Tự trả lời tin nhắn riêng"><input type="checkbox" ${a.dm_autoreply ? 'checked' : ''} onchange="setAccountDM(${a.id}, this.checked)"> ${a.dm_today || 0}</label></td>
-      <td><label class="flex items-center gap-1" title="AI tự đọc và soạn trả lời trong các nhóm của tài khoản này"><input type="checkbox" ${a.ai_auto ? 'checked' : ''} onchange="setAccountAI(${a.id}, this.checked)"> 🤖</label></td>
+      <td><label class="flex items-center gap-1" title="AI tự đọc và soạn trả lời trong các nhóm của tài khoản này"><input type="checkbox" ${a.ai_auto ? 'checked' : ''} onchange="setAccountAI(${a.id}, this.checked)"> 🤖</label>
+        <button class="btn btn-xs ${(a.ai_prompt || '').trim() ? 'btn-p' : 'btn-s'} mt-1 whitespace-nowrap" title="Kịch bản AI riêng cho mọi nhóm của tài khoản này" onclick="openAIAccount(${a.id})">📝 ${(a.ai_prompt || '').trim() ? T('Kịch bản riêng') : T('Kịch bản chung')}</button></td>
       <td><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="setAccountEnabled(${a.id}, this.checked)"></td>
       <td class="whitespace-nowrap">
         ${isPaused(a.paused_until) || a.status !== 'LIVE' ? `<button class="btn btn-g btn-xs" onclick="resumeAccount(${a.id})">Mở lại</button>` : ''}
@@ -894,6 +895,32 @@ function setAccFilter(v) { $('#accFilter').value = v; renderAccounts(); }
 $('#accFilter').addEventListener('change', renderAccounts);
 $('#accSearch').addEventListener('input', () => debounce('accsearch', renderAccounts, 200));
 async function setAccountAI(id, v) { await act(() => api('POST', `/api/accounts/${id}`, {ai_auto: v}), v ? 'Đã bật AI tự phân tích cho tài khoản này' : 'Đã tắt AI tự phân tích cho tài khoản này'); }
+function openAIAccount(id) {
+  const a = ACCOUNTS.find(x => x.id === id);
+  if (!a) return;
+  openModal(`
+    <div class="text-lg font-bold mb-1">${T('Kịch bản AI riêng')} · <span data-no-i18n>${esc(accShort(id))}</span></div>
+    <div class="text-xs text-slate-500 mb-2">${T('AI dùng kịch bản này khi trả lời trong TẤT CẢ các nhóm của tài khoản này (shop bán gì, bảng giá, giọng văn, cách chốt đơn). Để trống = dùng System Prompt chung ở tab Cài đặt. Nhóm nào có System Prompt riêng (nút AI ở tab Nhóm) thì nhóm đó ưu tiên dùng của nhóm.')}</div>
+    <textarea id="aiAccPrompt" class="inp w-full h-56">${esc(a.ai_prompt || '')}</textarea>
+    <div class="flex flex-wrap gap-2 justify-end mt-3">
+      <button class="btn btn-s mr-auto" onclick="aiAccCopyGlobal()">📋 ${T('Chép System Prompt chung vào để sửa')}</button>
+      <button class="btn btn-s" onclick="$('#aiAccPrompt').value = ''">${T('Dùng kịch bản chung')}</button>
+      <button class="btn btn-s" onclick="closeModal()">Huỷ</button>
+      <button class="btn btn-p" onclick="saveAIAccount(${id})">💾 Lưu</button>
+    </div>`);
+}
+async function aiAccCopyGlobal() {
+  let v = ($('[data-key=SYSTEM_PROMPT]') || {}).value || '';
+  if (!v.trim()) { const s = await act(() => api('GET', '/api/settings')); v = (s && (s.SYSTEM_PROMPT || (s.settings || {}).SYSTEM_PROMPT)) || ''; }
+  $('#aiAccPrompt').value = v;
+}
+async function saveAIAccount(id) {
+  const v = $('#aiAccPrompt').value;
+  if (await act(() => api('POST', `/api/accounts/${id}`, {ai_prompt: v}), v.trim() ? T('Đã lưu kịch bản AI riêng') : T('Tài khoản sẽ dùng kịch bản chung'))) {
+    const a = ACCOUNTS.find(x => x.id === id); if (a) a.ai_prompt = v.trim();
+    closeModal(); renderAccounts();
+  }
+}
 async function setAccountDM(id, v) { await act(() => api('POST', `/api/accounts/${id}`, {dm_autoreply: v}), v ? 'Đã bật tự trả lời DM' : 'Đã tắt tự trả lời DM'); }
 async function accBulk(action) {
   let ids = selectedAccountIds();

@@ -775,5 +775,14 @@
  "Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).": "This group has Topics. To post in only one topic, add the group again using that topic's link (e.g. t.me/groupname/123).",
  "Chủ đề: General (chung)": "Topic: General",
  "Đã thêm: {0}{1} – {2}": "Added: {0}{1} – {2}",
- "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Topic #{0} not found in this group (check the topic link)"
+ "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Topic #{0} not found in this group (check the topic link)",
+ "Kịch bản riêng": "Own script",
+ "Kịch bản chung": "Shared script",
+ "Kịch bản AI riêng cho mọi nhóm của tài khoản này": "Own AI script for all groups of this account",
+ "Kịch bản AI riêng": "Own AI script",
+ "AI dùng kịch bản này khi trả lời trong TẤT CẢ các nhóm của tài khoản này (shop bán gì, bảng giá, giọng văn, cách chốt đơn). Để trống = dùng System Prompt chung ở tab Cài đặt. Nhóm nào có System Prompt riêng (nút AI ở tab Nhóm) thì nhóm đó ưu tiên dùng của nhóm.": "The AI uses this script when replying in ALL groups of this account (what you sell, prices, tone, how to close the sale). Leave empty = use the shared System Prompt in Settings. A group with its own System Prompt (AI button in Groups tab) uses the group's prompt first.",
+ "Chép System Prompt chung vào để sửa": "Copy the shared System Prompt to edit",
+ "Dùng kịch bản chung": "Use shared script",
+ "Đã lưu kịch bản AI riêng": "Own AI script saved",
+ "Tài khoản sẽ dùng kịch bản chung": "The account will use the shared script"
 }

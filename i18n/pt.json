@@ -775,5 +775,14 @@
  "Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).": "Este grupo tem Tópicos. Para publicar só em um tópico, adicione o grupo de novo com o link desse tópico (ex.: t.me/nomedogrupo/123).",
  "Chủ đề: General (chung)": "Tópico: General (geral)",
  "Đã thêm: {0}{1} – {2}": "Adicionado: {0}{1} – {2}",
- "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Tópico #{0} não encontrado neste grupo (verifique o link do tópico)"
+ "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Tópico #{0} não encontrado neste grupo (verifique o link do tópico)",
+ "Kịch bản riêng": "Script próprio",
+ "Kịch bản chung": "Script geral",
+ "Kịch bản AI riêng cho mọi nhóm của tài khoản này": "Script de IA próprio para todos os grupos desta conta",
+ "Kịch bản AI riêng": "Script de IA próprio",
+ "AI dùng kịch bản này khi trả lời trong TẤT CẢ các nhóm của tài khoản này (shop bán gì, bảng giá, giọng văn, cách chốt đơn). Để trống = dùng System Prompt chung ở tab Cài đặt. Nhóm nào có System Prompt riêng (nút AI ở tab Nhóm) thì nhóm đó ưu tiên dùng của nhóm.": "A IA usa este script ao responder em TODOS os grupos desta conta (o que vende, preços, tom, como fechar a venda). Vazio = usa o System Prompt geral em Configurações. Um grupo com System Prompt próprio (botão IA na aba Grupos) usa o do grupo primeiro.",
+ "Chép System Prompt chung vào để sửa": "Copiar o System Prompt geral para editar",
+ "Dùng kịch bản chung": "Usar script geral",
+ "Đã lưu kịch bản AI riêng": "Script de IA próprio salvo",
+ "Tài khoản sẽ dùng kịch bản chung": "A conta usará o script geral"
 }

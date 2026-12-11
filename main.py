@@ -399,6 +399,7 @@ class AccountUpdatePayload(BaseModel):
     dm_autoreply: Optional[bool] = None
     dm_templates: Optional[str] = None  # kịch bản tự trả lời riêng; "" = dùng mẫu chung
     ai_auto: Optional[bool] = None  # AI tự phân tích các nhóm của tài khoản này
+    ai_prompt: Optional[str] = None  # kịch bản AI riêng cho mọi nhóm của tài khoản; "" = dùng System Prompt chung
     set_proxy: bool = False
 
 
@@ -627,7 +628,7 @@ async def test_proxy(proxy_id: int) -> dict[str, Any]:
 ACCOUNT_SELECT = """
 SELECT a.id, a.session_name, a.phone, a.api_id, a.proxy_id, a.tg_user_id, a.first_name, a.last_name,
        a.username, a.bio, a.status, a.status_detail, a.spam_status, a.spam_detail, a.daily_limit, a.enabled,
-       a.paused_until, a.pause_reason, a.last_checked, a.created_at, a.dm_autoreply, a.dm_templates, a.ai_auto,
+       a.paused_until, a.pause_reason, a.last_checked, a.created_at, a.dm_autoreply, a.dm_templates, a.ai_auto, a.ai_prompt,
        (SELECT COUNT(*) FROM dm_replies r WHERE r.account_id=a.id AND r.status='SENT'
           AND substr(r.created_at,1,10)=?) AS dm_today,
        p.name AS proxy_name, p.proxy_type AS proxy_type,
@@ -785,6 +786,8 @@ async def update_account(account_id: int, p: AccountUpdatePayload) -> dict[str, 
         state.worker.wake()
     if p.dm_templates is not None:
         fields["dm_templates"] = p.dm_templates.strip()[:20000] or None
+    if p.ai_prompt is not None:
+        fields["ai_prompt"] = p.ai_prompt.strip()[:20000] or None
     if fields:
         await db.update_fields("accounts", account_id, fields)
     await hub.broadcast("account", {"id": account_id})

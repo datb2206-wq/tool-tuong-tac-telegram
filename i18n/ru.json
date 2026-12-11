@@ -775,5 +775,14 @@
  "Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).": "В группе есть темы. Чтобы публиковать только в одной, добавьте группу снова по ссылке этой темы (напр. t.me/imyagruppy/123).",
  "Chủ đề: General (chung)": "Тема: General (общая)",
  "Đã thêm: {0}{1} – {2}": "Добавлено: {0}{1} – {2}",
- "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Тема #{0} не найдена в этой группе (проверьте ссылку на тему)"
+ "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Тема #{0} не найдена в этой группе (проверьте ссылку на тему)",
+ "Kịch bản riêng": "Свой сценарий",
+ "Kịch bản chung": "Общий сценарий",
+ "Kịch bản AI riêng cho mọi nhóm của tài khoản này": "Свой AI-сценарий для всех групп этого аккаунта",
+ "Kịch bản AI riêng": "Свой AI-сценарий",
+ "AI dùng kịch bản này khi trả lời trong TẤT CẢ các nhóm của tài khoản này (shop bán gì, bảng giá, giọng văn, cách chốt đơn). Để trống = dùng System Prompt chung ở tab Cài đặt. Nhóm nào có System Prompt riêng (nút AI ở tab Nhóm) thì nhóm đó ưu tiên dùng của nhóm.": "AI использует этот сценарий при ответах во ВСЕХ группах аккаунта (что продаёте, цены, тон, как закрыть сделку). Пусто = общий System Prompt из Настроек. Если у группы свой System Prompt (кнопка AI во вкладке Группы), приоритет у группы.",
+ "Chép System Prompt chung vào để sửa": "Скопировать общий System Prompt для правки",
+ "Dùng kịch bản chung": "Использовать общий сценарий",
+ "Đã lưu kịch bản AI riêng": "Свой AI-сценарий сохранён",
+ "Tài khoản sẽ dùng kịch bản chung": "Аккаунт будет использовать общий сценарий"
 }

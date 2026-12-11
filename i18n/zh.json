@@ -775,5 +775,14 @@
  "Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).": "该群组有多个话题。如需只在某个话题发帖，请用该话题的链接重新添加群组（例如 t.me/群名/123）。",
  "Chủ đề: General (chung)": "话题：General（综合）",
  "Đã thêm: {0}{1} – {2}": "已添加：{0}{1} – {2}",
- "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "在该群组中找不到话题 #{0}（请检查话题链接）"
+ "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "在该群组中找不到话题 #{0}（请检查话题链接）",
+ "Kịch bản riêng": "专属脚本",
+ "Kịch bản chung": "通用脚本",
+ "Kịch bản AI riêng cho mọi nhóm của tài khoản này": "此账号所有群组的专属 AI 脚本",
+ "Kịch bản AI riêng": "专属 AI 脚本",
+ "AI dùng kịch bản này khi trả lời trong TẤT CẢ các nhóm của tài khoản này (shop bán gì, bảng giá, giọng văn, cách chốt đơn). Để trống = dùng System Prompt chung ở tab Cài đặt. Nhóm nào có System Prompt riêng (nút AI ở tab Nhóm) thì nhóm đó ưu tiên dùng của nhóm.": "AI 在此账号的所有群组中回复时使用此脚本（卖什么、价格、语气、如何成交）。留空 = 使用设置中的通用 System Prompt。群组若有自己的 System Prompt（群组页的 AI 按钮），优先使用群组的。",
+ "Chép System Prompt chung vào để sửa": "复制通用 System Prompt 进行修改",
+ "Dùng kịch bản chung": "使用通用脚本",
+ "Đã lưu kịch bản AI riêng": "已保存专属 AI 脚本",
+ "Tài khoản sẽ dùng kịch bản chung": "该账号将使用通用脚本"
 }
