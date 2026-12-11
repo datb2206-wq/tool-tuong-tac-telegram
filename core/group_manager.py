@@ -28,6 +28,18 @@ LINK_USERNAME_RE = re.compile(
     re.IGNORECASE,
 )
 USERNAME_RE = re.compile(r"^@?([A-Za-z][A-Za-z0-9_]{3,31})$")
+# Link tới chủ đề / tin trong chủ đề: t.me/<username>/<số>[/<số>]
+TOPIC_LINK_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)/(?:s/)?[A-Za-z][A-Za-z0-9_]{3,31}/(\d+)(?:/(\d+))?",
+    re.IGNORECASE,
+)
+
+
+def topic_numbers(ref: str) -> tuple[int, int | None] | None:
+    m = TOPIC_LINK_RE.match((ref or "").strip())
+    if not m:
+        return None
+    return int(m.group(1)), (int(m.group(2)) if m.group(2) else None)
 
 
 class GroupError(Exception):
@@ -468,6 +480,44 @@ class GroupManager:
             await hub.broadcast("group", {})
         return out
 
+    async def _resolve_topic(self, client: TelegramClient, entity: Any, chat_ref: str) -> tuple[int | None, str | None]:
+        """Link dạng t.me/nhom/<số> vào nhóm có Chủ đề → tìm chủ đề (topic) tương ứng.
+
+        <số> có thể là id chủ đề (t.me/nhom/123) hoặc id 1 tin nằm trong chủ đề (t.me/nhom/123/456 hoặc link tin).
+        """
+        nums = topic_numbers(chat_ref)
+        if not getattr(entity, "forum", False):
+            return None, None
+        if not nums:
+            return None, "General"  # nhóm có Chủ đề nhưng chưa chọn chủ đề → đăng vào General
+        first, second = nums
+        topic_id = first
+        if second is None:
+            try:
+                msg = await client.get_messages(entity, ids=first)
+            except errors.RPCError:
+                msg = None
+            if msg is not None:
+                action = getattr(msg, "action", None)
+                rt = getattr(msg, "reply_to", None)
+                if isinstance(action, types.MessageActionTopicCreate):
+                    topic_id = first
+                elif rt is not None and getattr(rt, "forum_topic", False):
+                    topic_id = rt.reply_to_top_id or rt.reply_to_msg_id
+        if topic_id == 1:  # chủ đề "General" = gửi bình thường
+            return None, "General"
+        title = None
+        try:
+            res = await client(functions.messages.GetForumTopicsByIDRequest(peer=entity, topics=[topic_id]))
+            for t in getattr(res, "topics", []):
+                if getattr(t, "id", None) == topic_id:
+                    title = getattr(t, "title", None)
+        except errors.RPCError:
+            title = None
+        if not title:
+            raise GroupError(f"Không tìm thấy chủ đề #{topic_id} trong nhóm này (kiểm tra lại link chủ đề)")
+        return int(topic_id), title
+
     async def add_group(
         self,
         chat_ref: str,
@@ -485,6 +535,7 @@ class GroupManager:
                 client = await self.accounts.get_client(account_id)
                 entity = await self._resolve_new(client, chat_ref, join)
                 perms = await self.read_permissions(client, entity)
+                topic_id, topic_title = await self._resolve_topic(client, entity, chat_ref)
         except errors.RPCError as exc:
             await self.breaker.handle(exc, account_id=account_id, context=f"Thêm nhóm {chat_ref}")
             raise GroupError(f"Lỗi Telegram: {exc}") from exc
@@ -507,6 +558,8 @@ class GroupManager:
             "auto_mode": 1 if auto_mode else 0,
             "daily_limit": daily_limit,
             "last_inspected_at": now_str(),
+            "topic_id": topic_id,
+            "topic_title": topic_title,
         }
         if existing:
             group_id = existing["id"]

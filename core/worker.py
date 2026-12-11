@@ -288,7 +288,12 @@ class Worker:
                                        detail=f"Nhóm khoá gửi tin ({group.get('permission_note')}) → tạm dừng nhóm")
                     await self._schedule_next(group_id)
                     return {"status": "GROUP_LOCKED", "reason": group.get("permission_note")}
-            raw_messages = await client.get_messages(entity, limit=n_messages)
+            topic_id = group.get("topic_id")
+            if topic_id:
+                # Nhóm có Chủ đề: chỉ đọc tin trong đúng chủ đề đã chọn.
+                raw_messages = await client.get_messages(entity, limit=n_messages, reply_to=int(topic_id))
+            else:
+                raw_messages = await client.get_messages(entity, limit=n_messages)
             pinned_text: str | None = None
             try:
                 pinned = await client.get_messages(entity, ids=types.InputMessagePinned())
@@ -783,13 +788,15 @@ class Worker:
                 typing_seconds = min(t_max, max(t_min, len(draft["reply_text"]) / 18)) + random.uniform(0, 1.5)
                 async with client.action(entity, "typing"):
                     await asyncio.sleep(typing_seconds)
-                reply_to = draft["target_message_id"] if draft["action"] == "QUOTE_REPLY" else None
+                topic_id = int(group["topic_id"]) if group.get("topic_id") else None
+                reply_to = draft["target_message_id"] if draft["action"] == "QUOTE_REPLY" else topic_id
                 try:
                     sent = await client.send_message(entity, draft["reply_text"], reply_to=reply_to,
                                                      link_preview=False)
                 except errors.RPCError as exc:
-                    if reply_to and ("REPLY" in str(exc).upper() or "MSG_ID_INVALID" in str(exc).upper()):
-                        sent = await client.send_message(entity, draft["reply_text"], link_preview=False)
+                    if reply_to and reply_to != topic_id and ("REPLY" in str(exc).upper() or "MSG_ID_INVALID" in str(exc).upper()):
+                        # Tin gốc đã bị xoá → gửi thường (vẫn trong đúng chủ đề nếu có).
+                        sent = await client.send_message(entity, draft["reply_text"], reply_to=topic_id, link_preview=False)
                     else:
                         raise
                 # Đánh dấu tin gốc của khách là đã được CSKH xử lý bằng một reaction.

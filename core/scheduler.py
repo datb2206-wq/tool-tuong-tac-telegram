@@ -244,7 +244,9 @@ class Scheduler:
                 t_max = max(t_min, await self.db.get_float("TYPING_MAX_SECONDS", 8))
                 async with client.action(entity, "typing"):
                     await asyncio.sleep(min(t_max, max(t_min, len(text) / 18)) + random.uniform(0, 1.5))
-                sent = await client.send_message(entity, text, link_preview=False)
+                # Nhóm có Chủ đề: đăng đúng vào chủ đề đã chọn (reply_to = id chủ đề).
+                topic_id = int(group["topic_id"]) if group.get("topic_id") else None
+                sent = await client.send_message(entity, text, reply_to=topic_id, link_preview=False)
         except errors.RPCError as exc:
             kind = await self.breaker.handle(exc, account_id=account_id, group_id=group_id,
                                              context=f"Lịch gửi «{post['name']}»")

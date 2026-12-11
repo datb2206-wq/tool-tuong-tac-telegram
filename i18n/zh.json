@@ -768,5 +768,12 @@
  "Chưa thấy nhóm nào của tài khoản này. Bấm nút 🔄 cạnh ô tài khoản để đọc lại danh sách nhóm tài khoản đang tham gia.": "暂未找到该账号的群组。点击账号框旁的 🔄 按钮重新读取其加入的群组。",
  "Chọn 1 tài khoản trước": "请先选择一个账号",
  "Tài khoản này đang ở {0} nhóm đã có trong phần mềm": "该账号在软件中已有的 {0} 个群组里",
- "{0} nhóm khác chưa thêm (thêm ở tab Nhóm → 📥 Lấy nhóm từ tài khoản)": "另有 {0} 个群组尚未添加（在“群组”→「📥 从账号导入群组」中添加）"
+ "{0} nhóm khác chưa thêm (thêm ở tab Nhóm → 📥 Lấy nhóm từ tài khoản)": "另有 {0} 个群组尚未添加（在“群组”→「📥 从账号导入群组」中添加）",
+ "📌 Nhóm có nhiều Chủ đề (Topics): dán link của chủ đề hoặc link 1 tin trong chủ đề đó (VD": "📌 带“话题”的群组：粘贴该话题的链接或话题内某条消息的链接（例如",
+ ") → phần mềm chỉ đọc và đăng trong đúng chủ đề đó. Nhóm đã thêm rồi: thêm lại bằng link chủ đề để đổi.": "）→ 软件只在该话题中读取和发帖。已添加的群：用话题链接重新添加即可更改。",
+ "Chỉ đọc và đăng trong chủ đề này": "仅在此话题中读取和发帖",
+ "Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).": "该群组有多个话题。如需只在某个话题发帖，请用该话题的链接重新添加群组（例如 t.me/群名/123）。",
+ "Chủ đề: General (chung)": "话题：General（综合）",
+ "Đã thêm: {0}{1} – {2}": "已添加：{0}{1} – {2}",
+ "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "在该群组中找不到话题 #{0}（请检查话题链接）"
 }

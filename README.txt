@@ -239,6 +239,20 @@ CÁCH NHANH NHẤT - lấy TẤT CẢ nhóm tài khoản đang tham gia:
      quyền, danh sách nhóm tự cập nhật dần.
   (Kênh chỉ hiện nếu tài khoản là chủ/admin được đăng bài.)
 
+NHÓM CÓ NHIỀU CHỦ ĐỀ (Topics - VD nhóm có mục "Chợ", "Hỏi đáp"...):
+  Nhiều nhóm chỉ cho đăng bài ở 1 chủ đề (VD "Chợ"), đăng chủ đề khác
+  sẽ bị ban. Cách chỉ đăng vào đúng 1 chủ đề:
+  1. Trên Telegram mở chủ đề đó -> bấm chuột phải 1 tin bất kỳ trong
+     chủ đề -> "Copy Message Link" (Sao chép liên kết). Link dạng
+         https://t.me/tennhom/2780362
+  2. Dán link này vào ô link ở khung "Thêm nhóm" -> chọn tài khoản ->
+     "＋ Thêm & kiểm tra quyền".
+  3. Nhóm hiện dòng "📌 Chủ đề: <tên chủ đề>". Từ đó phần mềm CHỈ đọc
+     tin và CHỈ đăng (AI trả lời + Lịch gửi) trong chủ đề này.
+  Nhóm đã thêm trước đó (hiện "📌 Chủ đề: General (chung)" màu cam):
+  làm lại bước 1-2 với link chủ đề, phần mềm tự cập nhật (không tạo
+  nhóm trùng). Muốn quay về General: thêm lại bằng @username của nhóm.
+
 CÁCH THÊM TỪNG NHÓM BẰNG LINK (khi tài khoản chưa vào nhóm):
 1. Lấy link nhóm trên Telegram (máy tính hoặc điện thoại):
    - Nhóm công khai: dùng @username của nhóm, hoặc link t.me/tennhom

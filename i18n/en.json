@@ -768,5 +768,12 @@
  "Chưa thấy nhóm nào của tài khoản này. Bấm nút 🔄 cạnh ô tài khoản để đọc lại danh sách nhóm tài khoản đang tham gia.": "No groups found for this account yet. Click the 🔄 button next to the account box to re-read the groups it has joined.",
  "Chọn 1 tài khoản trước": "Pick one account first",
  "Tài khoản này đang ở {0} nhóm đã có trong phần mềm": "This account is in {0} groups already in the app",
- "{0} nhóm khác chưa thêm (thêm ở tab Nhóm → 📥 Lấy nhóm từ tài khoản)": "{0} other groups not added yet (add them in Groups → 📥 Import groups from account)"
+ "{0} nhóm khác chưa thêm (thêm ở tab Nhóm → 📥 Lấy nhóm từ tài khoản)": "{0} other groups not added yet (add them in Groups → 📥 Import groups from account)",
+ "📌 Nhóm có nhiều Chủ đề (Topics): dán link của chủ đề hoặc link 1 tin trong chủ đề đó (VD": "📌 Groups with Topics: paste the link of the topic or of a message in that topic (e.g.",
+ ") → phần mềm chỉ đọc và đăng trong đúng chủ đề đó. Nhóm đã thêm rồi: thêm lại bằng link chủ đề để đổi.": ") → the app only reads and posts in that topic. Already added? Add it again with the topic link to change.",
+ "Chỉ đọc và đăng trong chủ đề này": "Reads and posts only in this topic",
+ "Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).": "This group has Topics. To post in only one topic, add the group again using that topic's link (e.g. t.me/groupname/123).",
+ "Chủ đề: General (chung)": "Topic: General",
+ "Đã thêm: {0}{1} – {2}": "Added: {0}{1} – {2}",
+ "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Topic #{0} not found in this group (check the topic link)"
 }

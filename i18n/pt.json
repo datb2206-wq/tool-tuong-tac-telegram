@@ -768,5 +768,12 @@
  "Chưa thấy nhóm nào của tài khoản này. Bấm nút 🔄 cạnh ô tài khoản để đọc lại danh sách nhóm tài khoản đang tham gia.": "Nenhum grupo encontrado para esta conta ainda. Clique no botão 🔄 ao lado da conta para ler novamente os grupos dos quais ela participa.",
  "Chọn 1 tài khoản trước": "Escolha uma conta primeiro",
  "Tài khoản này đang ở {0} nhóm đã có trong phần mềm": "Esta conta está em {0} grupos já cadastrados no app",
- "{0} nhóm khác chưa thêm (thêm ở tab Nhóm → 📥 Lấy nhóm từ tài khoản)": "{0} outros grupos ainda não adicionados (adicione em Grupos → 📥 Importar grupos da conta)"
+ "{0} nhóm khác chưa thêm (thêm ở tab Nhóm → 📥 Lấy nhóm từ tài khoản)": "{0} outros grupos ainda não adicionados (adicione em Grupos → 📥 Importar grupos da conta)",
+ "📌 Nhóm có nhiều Chủ đề (Topics): dán link của chủ đề hoặc link 1 tin trong chủ đề đó (VD": "📌 Grupos com Tópicos: cole o link do tópico ou de uma mensagem nesse tópico (ex.:",
+ ") → phần mềm chỉ đọc và đăng trong đúng chủ đề đó. Nhóm đã thêm rồi: thêm lại bằng link chủ đề để đổi.": ") → o app só lê e publica nesse tópico. Já adicionado? Adicione de novo com o link do tópico para mudar.",
+ "Chỉ đọc và đăng trong chủ đề này": "Lê e publica apenas neste tópico",
+ "Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).": "Este grupo tem Tópicos. Para publicar só em um tópico, adicione o grupo de novo com o link desse tópico (ex.: t.me/nomedogrupo/123).",
+ "Chủ đề: General (chung)": "Tópico: General (geral)",
+ "Đã thêm: {0}{1} – {2}": "Adicionado: {0}{1} – {2}",
+ "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Tópico #{0} não encontrado neste grupo (verifique o link do tópico)"
 }

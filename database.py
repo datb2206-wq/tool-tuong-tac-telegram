@@ -401,6 +401,12 @@ class Database:
         await self._conn.execute(
             "INSERT OR IGNORE INTO account_groups(account_id, group_id) "
             "SELECT account_id, id FROM groups WHERE account_id IS NOT NULL")
+        # Nhóm dạng Chủ đề (forum): chỉ đọc/đăng trong 1 chủ đề (topic) đã chọn.
+        g_cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(groups)")}
+        if "topic_id" not in g_cols:
+            await self._conn.execute("ALTER TABLE groups ADD COLUMN topic_id INTEGER")
+        if "topic_title" not in g_cols:
+            await self._conn.execute("ALTER TABLE groups ADD COLUMN topic_title TEXT")
         if "dm_templates" not in acc_cols:
             await self._conn.execute("ALTER TABLE accounts ADD COLUMN dm_templates TEXT")
         await self._conn.commit()

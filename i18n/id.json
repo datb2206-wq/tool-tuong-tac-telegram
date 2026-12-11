@@ -768,5 +768,12 @@
  "Chưa thấy nhóm nào của tài khoản này. Bấm nút 🔄 cạnh ô tài khoản để đọc lại danh sách nhóm tài khoản đang tham gia.": "Belum ada grup untuk akun ini. Klik tombol 🔄 di samping kotak akun untuk membaca ulang grup yang diikutinya.",
  "Chọn 1 tài khoản trước": "Pilih satu akun dulu",
  "Tài khoản này đang ở {0} nhóm đã có trong phần mềm": "Akun ini ada di {0} grup yang sudah ada di aplikasi",
- "{0} nhóm khác chưa thêm (thêm ở tab Nhóm → 📥 Lấy nhóm từ tài khoản)": "{0} grup lain belum ditambahkan (tambah di Grup → 📥 Ambil grup dari akun)"
+ "{0} nhóm khác chưa thêm (thêm ở tab Nhóm → 📥 Lấy nhóm từ tài khoản)": "{0} grup lain belum ditambahkan (tambah di Grup → 📥 Ambil grup dari akun)",
+ "📌 Nhóm có nhiều Chủ đề (Topics): dán link của chủ đề hoặc link 1 tin trong chủ đề đó (VD": "📌 Grup dengan Topik: tempel link topik atau link pesan di topik itu (mis.",
+ ") → phần mềm chỉ đọc và đăng trong đúng chủ đề đó. Nhóm đã thêm rồi: thêm lại bằng link chủ đề để đổi.": ") → aplikasi hanya membaca dan memposting di topik itu. Sudah ditambahkan? Tambah lagi dengan link topik untuk mengganti.",
+ "Chỉ đọc và đăng trong chủ đề này": "Hanya membaca dan memposting di topik ini",
+ "Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).": "Grup ini punya Topik. Untuk memposting hanya di 1 topik, tambahkan lagi grup dengan link topik itu (mis. t.me/namagrup/123).",
+ "Chủ đề: General (chung)": "Topik: General (umum)",
+ "Đã thêm: {0}{1} – {2}": "Ditambahkan: {0}{1} – {2}",
+ "Không tìm thấy chủ đề #{0} trong nhóm này (kiểm tra lại link chủ đề)": "Topik #{0} tidak ditemukan di grup ini (periksa link topik)"
 }

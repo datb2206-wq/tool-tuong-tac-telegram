@@ -225,6 +225,8 @@
       <b>Thêm nhóm</b>
       <div class="grid grid-cols-2 gap-2 mt-2">
         <input id="gRef" class="inp col-span-2" placeholder="Link t.me/..., t.me/+invite, @username hoặc ID">
+        <div class="col-span-2 text-[11px] text-slate-500 -mt-1">📌 Nhóm có nhiều Chủ đề (Topics): dán link của chủ đề hoặc link 1 tin trong chủ đề đó
+          (VD <span data-no-i18n>t.me/tennhom/2780362</span>) → phần mềm chỉ đọc và đăng trong đúng chủ đề đó. Nhóm đã thêm rồi: thêm lại bằng link chủ đề để đổi.</div>
         <select id="gAccount" class="inp account-select"></select>
         <input id="gTag" class="inp" placeholder="Tag (VD: Hỗ trợ kỹ thuật)" list="tagList">
         <input id="gLimit" class="inp" type="number" placeholder="Giới hạn tin/ngày (trống = mặc định)">
@@ -1169,6 +1171,11 @@ async function impAdd(btn) {
   const r = await act(() => api('POST', '/api/groups/bulk', {refs, account_id: acc, tag: $('#impTag').value || null, join: false}));
   if (r) { toast(T('Đang thêm {0} nhóm, danh sách sẽ tự cập nhật (mỗi nhóm vài giây)', r.count), 'ok'); closeModal(); }
 }
+function topicBadge(g) {
+  if (g.topic_id) return `<div class="text-[11px] text-indigo-700" title="${T('Chỉ đọc và đăng trong chủ đề này')}">📌 ${T('Chủ đề')}: <b data-no-i18n>${esc(g.topic_title || '#' + g.topic_id)}</b></div>`;
+  if (g.topic_title === 'General') return `<div class="text-[11px] text-amber-700" title="${T('Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).')}">📌 ${T('Chủ đề: General (chung)')}</div>`;
+  return '';
+}
 async function groupBulkSchedule() {
   const ids = [...G_SEL];
   if (!ids.length) return;
@@ -1187,7 +1194,7 @@ function renderGroups() {
     return `<tr class="${G_SEL.has(g.id) ? 'bg-indigo-50' : ''}">
       <td><input type="checkbox" class="g-cb" value="${g.id}" ${G_SEL.has(g.id) ? 'checked' : ''} onchange="groupToggle(${g.id}, this.checked); this.closest('tr').classList.toggle('bg-indigo-50', this.checked)"></td>
       <td>${g.id}</td>
-      <td><div class="font-medium">${esc(g.title || g.chat_ref)}</div><div class="text-[11px] text-slate-500">${g.username ? '@' + esc(g.username) : esc(g.chat_ref)}</div>${g.pending_drafts ? badge(g.pending_drafts + ' chờ duyệt', 'bg-amber-100 text-amber-800') : ''}</td>
+      <td><div class="font-medium">${esc(g.title || g.chat_ref)}</div><div class="text-[11px] text-slate-500">${g.username ? '@' + esc(g.username) : esc(g.chat_ref)}</div>${topicBadge(g)}${g.pending_drafts ? badge(g.pending_drafts + ' chờ duyệt', 'bg-amber-100 text-amber-800') : ''}</td>
       <td><input class="inp w-32 text-xs" list="tagList" value="${esc(g.tag)}" onchange="updateGroup(${g.id}, {tag: this.value})"></td>
       <td><select class="inp text-xs" onchange="updateGroup(${g.id}, {account_id: this.value})">${accOpts}</select><div class="text-[11px]">${g.account_status ? sBadge(g.account_status) : ''}</div></td>
       <td>${perm}${g.slowmode_seconds ? `<div>${badge('Slow Mode ' + g.slowmode_seconds + 's', 'bg-orange-100 text-orange-700')}</div>` : ''}<div class="text-[10px] text-slate-400">${esc(g.last_inspected_at)}</div></td>
@@ -1210,7 +1217,7 @@ async function addGroup() {
   if (!body.chat_ref || !body.account_id) return toast('Nhập link nhóm và chọn tài khoản phụ trách', 'warn');
   toast('Đang kiểm tra nhóm...', 'info');
   const g = await act(() => api('POST', '/api/groups', body));
-  if (g) { toast(`Đã thêm: ${g.title} – ${g.permission_note}`, g.can_send_messages ? 'ok' : 'warn'); $('#gRef').value = ''; loadGroups(); }
+  if (g) { toast(`Đã thêm: ${g.title}${g.topic_id ? ' 📌 ' + (g.topic_title || '#' + g.topic_id) : ''} – ${g.permission_note}`, g.can_send_messages ? 'ok' : 'warn'); $('#gRef').value = ''; loadGroups(); }
 }
 async function addGroupBulk() {
   const body = {refs: $('#gBulk').value, account_id: parseInt($('#gBulkAccount').value || '0'), tag: $('#gBulkTag').value || null, join: $('#gBulkJoin').checked};
@@ -1518,7 +1525,7 @@ function schRenderGroups() {
   const acc = parseInt($('#schAcc').value || '0');
   const list = schVisibleGroups();
   $('#schGroups').innerHTML = list.map(g => `<label class="flex items-center gap-2 py-0.5"><input type="checkbox" class="schGroup" value="${g.id}" ${SCH_CHOSEN.has(g.id) ? 'checked' : ''} onchange="schPick(${g.id}, this.checked)">
-      <span data-no-i18n>${esc(g.title || g.chat_ref)}</span>${acc ? '' : ` <span class="text-[11px] text-slate-400" data-no-i18n>${esc(accShort(g.account_id) || T('chưa gán tài khoản'))}</span>`}${g.can_send_messages ? '' : ' <span class="text-red-600 text-[11px]">(' + T('không gửi được') + ')</span>'}</label>`).join('')
+      <span data-no-i18n>${esc(g.title || g.chat_ref)}</span>${g.topic_id ? ` <span class="text-[11px] text-indigo-700">📌 <span data-no-i18n>${esc(g.topic_title || '#' + g.topic_id)}</span></span>` : ''}${acc ? '' : ` <span class="text-[11px] text-slate-400" data-no-i18n>${esc(accShort(g.account_id) || T('chưa gán tài khoản'))}</span>`}${g.can_send_messages ? '' : ' <span class="text-red-600 text-[11px]">(' + T('không gửi được') + ')</span>'}</label>`).join('')
     || `<div class="text-slate-500">${acc ? T('Chưa thấy nhóm nào của tài khoản này. Bấm nút 🔄 cạnh ô tài khoản để đọc lại danh sách nhóm tài khoản đang tham gia.') : T('Chưa có nhóm nào, hãy thêm nhóm ở tab Nhóm trước.')}</div>`;
   schUpdateCount();
 }
