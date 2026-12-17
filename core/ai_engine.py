@@ -470,6 +470,49 @@ class AIEngine:
             raise AIError("Gemini trả về bản dịch rỗng")
         return (out.language or "und").strip().lower()[:8], text
 
+    async def rewrite_post(self, text: str) -> str:
+        """Viết lại mẫu tin đăng nhóm cho khác câu chữ (tránh nhiều tài khoản gửi giống hệt nhau).
+
+        Giữ nguyên ý, ngôn ngữ, link, @username, #hashtag, giá/số, emoji chính và cách xuống dòng.
+        Ném AIError/AIQuotaError khi lỗi để nơi gọi dùng mẫu gốc.
+        """
+        client = await self._get_client()
+        self._check_quota()
+        model = (await self.db.get_setting("GEMINI_MODEL")) or "gemini-3.5-flash"
+        prompt = (
+            "Rewrite the Telegram group post below so it reads naturally but is worded differently from the "
+            "original (different sentence structure / synonyms), as a real person would post it. Rules: keep the "
+            "SAME language and meaning; keep EVERY link, @username, #hashtag, price, number, phone and product name "
+            "exactly unchanged; keep roughly the same length, line breaks and emoji style; no markdown, no quotes, "
+            "no explanations. Output ONLY the rewritten post.\n\nPOST:\n" + text[:3500]
+        )
+        try:
+            resp = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=model, contents=prompt,
+                    config=genai_types.GenerateContentConfig(
+                        temperature=0.9, max_output_tokens=2048,
+                        thinking_config=genai_types.ThinkingConfig(thinking_budget=0),
+                    ),
+                ),
+                timeout=40,
+            )
+        except genai_errors.APIError as exc:
+            quota = _quota_error(exc)
+            if quota:
+                raise self._on_quota(quota) from exc
+            raise AIError(f"Gemini API lỗi {getattr(exc, 'code', '')}: {exc}") from exc
+        except asyncio.TimeoutError as exc:
+            raise AIError("Gemini API quá thời gian phản hồi") from exc
+        out = (resp.text or "").strip().strip('"').strip()
+        if not out:
+            raise AIError("Gemini trả về nội dung rỗng")
+        # An toàn: AI làm rơi link / @username / #hashtag → không dùng bản viết lại.
+        must_keep = set(re.findall(r"(?:https?://|t\.me/)\S+|[@#][\w\d_]{3,}", text))
+        if any(tok not in out for tok in must_keep):
+            raise AIError("Bản viết lại làm mất link/@username/#hashtag → dùng mẫu gốc")
+        return out
+
     async def test_connection(self) -> tuple[bool, str]:
         try:
             client = await self._get_client()

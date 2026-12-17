@@ -92,6 +92,7 @@ async def lifespan(app: FastAPI):
     state.ai = AIEngine(db)
     state.worker = Worker(db, state.accounts, state.groups, state.ai, state.breaker, state.notifier)
     state.scheduler = Scheduler(db, state.accounts, state.groups, state.breaker, state.worker.working_hours_ok)
+    state.scheduler.ai = state.ai  # tuỳ chọn "AI viết lại mỗi lần gửi" của Lịch gửi
     state.dm = DMResponder(db, state.accounts, state.breaker, state.worker.working_hours_ok, state.ai)
     state.maintenance = Maintenance(db, state.accounts, state.groups, state.notifier, state.worker)
     state.engine_running = False
@@ -924,6 +925,33 @@ async def inspect_group(group_id: int) -> dict[str, Any]:
     return await state.groups.inspect_group(group_id)
 
 
+@app.get("/api/groups/{group_id}/topics")
+async def group_topics(group_id: int, refresh: int = 0) -> list[dict[str, Any]]:
+    """Danh sách chủ đề của nhóm Forum. refresh=1 → đọc lại từ Telegram."""
+    if refresh:
+        await state.groups.refresh_group_topics(group_id)
+    return await state.groups.list_topics(group_id)
+
+
+@app.post("/api/groups/{group_id}/topic")
+async def set_group_topic(group_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    """Chọn chủ đề cần đăng cho nhóm (AI + Lịch gửi). topic_id 0/1 = General."""
+    group = await state.groups.set_group_topic(group_id, payload.get("topic_id"))
+    state.worker.wake()
+    return group
+
+
+@app.get("/api/group-topics")
+async def all_group_topics() -> dict[str, list[dict[str, Any]]]:
+    """Chủ đề của mọi nhóm Forum (cho form Lịch gửi chọn chủ đề theo từng nhóm)."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in await db.fetchall(
+            "SELECT group_id, topic_id, title, closed, hidden FROM group_topics ORDER BY group_id, topic_id<>1, LOWER(title)"):
+        out.setdefault(str(r["group_id"]), []).append(
+            {"topic_id": r["topic_id"], "title": r["title"], "closed": r["closed"], "hidden": r["hidden"]})
+    return out
+
+
 @app.post("/api/groups/inspect-all")
 async def inspect_all_groups() -> dict[str, Any]:
     spawn(state.groups.inspect_all(), "inspect-all-groups")
@@ -1272,7 +1300,23 @@ def _schedule_fields(payload: dict[str, Any]) -> dict[str, Any]:
         "respect_hours": 1 if payload.get("respect_hours") else 0,
         "enabled": 1 if payload.get("enabled") else 0,
         "account_id": int(payload["account_id"]) if str(payload.get("account_id") or "").isdigit() else None,
+        "ai_rewrite": 1 if payload.get("ai_rewrite") else 0,
     }
+
+
+async def _schedule_set_topics(post_id: int, topics: Any) -> None:
+    """topics = {group_id: topic_id | null}: chủ đề riêng của lịch cho từng nhóm (null = theo nhóm, 1 = General)."""
+    if not isinstance(topics, dict):
+        return
+    for gid_raw, tid_raw in topics.items():
+        if not str(gid_raw).lstrip("-").isdigit():
+            continue
+        gid = int(gid_raw)
+        tid = None if tid_raw in (None, "", "null") else int(tid_raw)
+        if tid is not None and tid > 1 and not await db.fetchone(
+                "SELECT 1 FROM group_topics WHERE group_id=? AND topic_id=?", (gid, tid)):
+            raise ValueError(f"Chủ đề #{tid} không thuộc nhóm #{gid} — tải lại danh sách chủ đề rồi chọn lại")
+        await db.update("UPDATE scheduled_targets SET topic_id=? WHERE post_id=? AND group_id=?", (tid, post_id, gid))
 
 
 async def _schedule_set_targets(post_id: int, group_ids: list[Any], account_id: int | None = None) -> None:
@@ -1304,6 +1348,15 @@ async def list_schedules() -> list[dict[str, Any]]:
         p["targets"] = await db.fetchall(
             """
             SELECT t.group_id, t.next_run_at, t.last_status, g.title AS group_title,
+                   t.topic_id AS own_topic_id, g.is_forum,
+                   COALESCE(t.topic_id, g.topic_id) AS topic_id,
+                   CASE WHEN COALESCE(t.topic_id, g.topic_id, 1) <= 1
+                        THEN (CASE WHEN g.is_forum=1 OR g.topic_title='General' THEN 'General' END)
+                        ELSE COALESCE((SELECT gt.title FROM group_topics gt WHERE gt.group_id=t.group_id
+                                       AND gt.topic_id=COALESCE(t.topic_id, g.topic_id)), g.topic_title,
+                                      '#' || COALESCE(t.topic_id, g.topic_id)) END AS topic_title,
+                   (SELECT gt.closed FROM group_topics gt WHERE gt.group_id=t.group_id
+                      AND gt.topic_id=COALESCE(t.topic_id, g.topic_id, 1)) AS topic_closed,
                    COALESCE(?, g.account_id) AS account_id,
                    (COALESCE(t.done_round, 0) >= ?) AS round_done,
                    (SELECT COUNT(*) FROM scheduled_sends s WHERE s.post_id=t.post_id AND s.group_id=t.group_id
@@ -1327,11 +1380,12 @@ async def add_schedule(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Chọn ít nhất 1 nhóm nhận tin")
     pid = await db.insert(
         "INSERT INTO scheduled_posts(name, templates, interval_min, interval_max, gap_min, gap_max, daily_limit, "
-        "respect_hours, enabled, account_id, next_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "respect_hours, enabled, account_id, ai_rewrite, next_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (f["name"], f["templates"], f["interval_min"], f["interval_max"], f["gap_min"], f["gap_max"], f["daily_limit"],
-         f["respect_hours"], f["enabled"], f["account_id"], shift_str(30), now_str()))
+         f["respect_hours"], f["enabled"], f["account_id"], f["ai_rewrite"], shift_str(30), now_str()))
     try:
         await _schedule_set_targets(pid, payload.get("group_ids"), f["account_id"])
+        await _schedule_set_topics(pid, payload.get("topics"))
     except ValueError:
         await db.update("DELETE FROM scheduled_posts WHERE id=?", (pid,))
         raise
@@ -1346,6 +1400,7 @@ async def update_schedule(post_id: int, payload: dict[str, Any]) -> dict[str, An
         raise HTTPException(404, "Lịch gửi không tồn tại")
     f = _schedule_fields(payload)
     await _schedule_set_targets(post_id, payload.get("group_ids"), f["account_id"])
+    await _schedule_set_topics(post_id, payload.get("topics"))
     await db.update_fields("scheduled_posts", post_id, f)
     state.scheduler.wake()
     return {"ok": True}
@@ -1371,6 +1426,18 @@ async def run_schedule_now(post_id: int) -> dict[str, Any]:
     n = await db.update("UPDATE scheduled_targets SET next_run_at=NULL WHERE post_id=?", (post_id,))
     state.scheduler.wake()
     return {"ok": True, "targets": n}
+
+
+@app.post("/api/schedules/{post_id}/test")
+async def test_schedule_send(post_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    """Gửi NGAY 1 tin thử của lịch vào 1 nhóm/chủ đề; trả về chi tiết lỗi Telegram (nếu có)."""
+    try:
+        group_id = int(payload.get("group_id"))
+    except (TypeError, ValueError):
+        raise ValueError("Thiếu nhóm cần test")
+    result = await state.scheduler.test_send(post_id, group_id)
+    await hub.broadcast("schedule", {"id": post_id})
+    return result
 
 
 @app.delete("/api/schedules/{post_id}")

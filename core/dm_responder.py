@@ -211,7 +211,7 @@ class DMResponder:
                             await client.send_read_acknowledge(user, max_id=msg.id)
                         async with client.action(user, "typing"):
                             await asyncio.sleep(min(8.0, max(2.0, len(text) / 18)) + random.uniform(0, 1.5))
-                        await client.send_message(user, text, link_preview=False)
+                        await client.send_message(user, text, link_preview=False, parse_mode=None)
                     except RECIPIENT_ERRORS as exc:
                         await self._record(account_id, user, incoming, text, "FAILED", type(exc).__name__, lang, mode)
                         continue

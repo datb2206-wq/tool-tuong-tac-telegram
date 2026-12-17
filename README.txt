@@ -254,10 +254,20 @@ NHÓM CÓ NHIỀU CHỦ ĐỀ (Topics - VD nhóm có mục "Chợ", "Hỏi đáp
   nhóm trùng). Muốn quay về General: thêm lại bằng link t.me/tennhom/1.
   Thêm lại nhóm bằng @username / "📥 Lấy nhóm từ tài khoản" / thêm hàng
   loạt KHÔNG làm mất chủ đề đã chọn.
+  CÁCH NHANH NHẤT - CHỌN CHỦ ĐỀ TỪ DANH SÁCH:
+  Nhóm có Chủ đề hiện dòng "📌 Chủ đề: ... ▾" dưới tên nhóm -> BẤM vào
+  dòng đó -> hiện TOÀN BỘ chủ đề của nhóm -> tick chủ đề cần đăng ->
+  💾 Lưu. Chủ đề có 🔒 "đang khoá" = chỉ admin được đăng, bị làm mờ,
+  không chọn được (đăng vào đó sẽ lỗi TOPIC_CLOSED). Nút "🔄 Tải lại
+  chủ đề" đọc lại danh sách mới nhất từ Telegram (nút "Kiểm tra quyền"
+  cũng tự cập nhật danh sách này).
+  VD nhóm Nghiện Plus: chủ đề chung "Sảnh tiếp khách (Không buôn bán)"
+  đang KHOÁ -> phải chọn "Chợ Mới (New market)".
   Lịch gửi báo lỗi ở nhóm chủ đề: xem cột Trạng thái (ghi rõ mã lỗi
   Telegram + cách sửa). Thường gặp:
-   - TOPIC_CLOSED / nhóm đang đăng vào General -> thêm lại nhóm bằng
-     link chủ đề cần đăng, kiểm tra có dòng "📌 Chủ đề: ...".
+   - TOPIC_CLOSED -> chủ đề đang khoá (phần mềm tự đánh dấu 🔒) hoặc
+     nhóm đang đăng vào General đã khoá -> bấm "📌 Chủ đề" chọn chủ đề
+     đang mở.
    - CHAT_GUEST_SEND_FORBIDDEN -> tài khoản gửi chưa tham gia nhóm:
      vào nhóm bằng tài khoản đó trên Telegram.
 
@@ -453,6 +463,14 @@ Cách tạo:
      mẫu vừa gửi ở nhóm đó.
      Mẹo: viết {Chào|Xin chào|Hello} cả nhà -> mỗi lần phần mềm tự
      chọn ngẫu nhiên 1 từ trong ngoặc, tin nhắn đỡ bị trùng lặp.
+     Tin gửi dạng VĂN BẢN THUẦN giống gõ tay: #hashtag, @username, link
+     giữ nguyên 100% (không bị biến dạng bởi định dạng **, __), link
+     không bung khung xem trước. Trước khi gửi, tài khoản hiện "đang
+     nhập..." 3-8 giây (đúng trong chủ đề) như người thật.
+     NHÓM CÓ CHỦ ĐỀ: cạnh tên nhóm ở ③ có ô chọn chủ đề. Để "📌 Theo
+     nhóm" = dùng chủ đề đã chọn ở tab Nhóm; hoặc chọn chủ đề khác RIÊNG
+     cho lịch này (VD lịch A đăng "Chợ Mới", lịch B đăng "Chợ đồ cũ").
+     Chủ đề 🔒 đang khoá không chọn được.
   6. ⑤ Thời gian gửi (phần mềm gửi theo VÒNG):
        - "Nghỉ giữa 2 nhóm (giây)": gửi xong 1 nhóm thì chờ một khoảng
          ngẫu nhiên trong ô này rồi mới gửi nhóm tiếp theo.
@@ -467,7 +485,10 @@ Cách tạo:
      Nhóm bị lỗi / không gửi được / đã đủ tin hôm nay sẽ được bỏ qua
      trong vòng đó, không làm kẹt cả vòng.
   7. ⚙️ Tuỳ chọn nâng cao (đang thu gọn, mặc định đã an toàn, thường
-     KHÔNG cần mở):
+     KHÔNG cần mở). Trong đó có "🤖 AI viết lại câu chữ mỗi lần gửi":
+     AI đổi cách diễn đạt mỗi tin (giữ nguyên link, @username, #hashtag,
+     giá) để nhiều tài khoản không gửi giống hệt nhau. Mỗi tin tốn 1
+     lượt Gemini; AI lỗi / hết lượt thì tự gửi mẫu gốc.
        - Tối đa tin/nhóm/ngày: đủ số này thì nhóm đó nghỉ tới ngày mai.
          0 = không giới hạn (không khuyến khích).
        - "Chỉ gửi trong Giờ hoạt động": tick = chỉ gửi trong khung giờ
@@ -492,6 +513,13 @@ Các nút:
   ⚡ Gửi ngay 1 lượt   - cho tất cả nhóm của lịch gửi luôn (vẫn giãn
                          cách giữa các tin, vẫn tính giới hạn/ngày)
   ✏️ Sửa / Xoá         - chỉnh sửa hoặc xoá lịch
+  🧪 Test gửi (cuối mỗi dòng nhóm) - gửi NGAY 1 tin THẬT của lịch vào
+                         đúng nhóm/chủ đề đó, hiện kết quả: gửi OK
+                         (message_id) hoặc mã lỗi Telegram + cách sửa +
+                         lỗi gốc của Telethon. Dùng để thử từng chủ đề
+                         trước khi bật lịch. Không tính vào vòng gửi.
+  Dưới tên mỗi nhóm trong bảng có dòng "📌 <chủ đề>" = chủ đề sẽ đăng
+  (🔒 đỏ = chủ đề đang khoá, cần chọn chủ đề khác).
 
 An toàn: Lịch gửi dùng chung các lớp bảo vệ với phần trả lời AI:
   - Giãn cách giữa 2 tin của cùng tài khoản (mục "Giãn cách giữa 2 tin

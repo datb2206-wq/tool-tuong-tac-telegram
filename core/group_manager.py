@@ -139,7 +139,9 @@ SELECT g.*,
        (SELECT COUNT(*) FROM draft_replies d WHERE d.group_id=g.id AND d.status='SENT'
           AND substr(d.sent_at,1,10)=?) AS sent_today,
        (SELECT COUNT(*) FROM draft_replies d WHERE d.group_id=g.id AND d.status='PENDING') AS pending_drafts,
-       (SELECT GROUP_CONCAT(ag.account_id) FROM account_groups ag WHERE ag.group_id=g.id) AS member_ids
+       (SELECT GROUP_CONCAT(ag.account_id) FROM account_groups ag WHERE ag.group_id=g.id) AS member_ids,
+       (SELECT COUNT(*) FROM group_topics t WHERE t.group_id=g.id) AS topic_count,
+       (SELECT t.closed FROM group_topics t WHERE t.group_id=g.id AND t.topic_id=COALESCE(g.topic_id, 1)) AS topic_closed
 FROM groups g
 LEFT JOIN accounts a ON a.id = g.account_id
 """
@@ -480,6 +482,118 @@ class GroupManager:
             await hub.broadcast("group", {})
         return out
 
+    # ------------------------------------------------------------ chủ đề (Topics) của nhóm Forum
+    async def fetch_topics(self, client: TelegramClient, entity: Any, group_id: int | None = None) -> list[dict[str, Any]]:
+        """Đọc TOÀN BỘ chủ đề của nhóm Forum (id, title, closed, hidden); lưu vào group_topics nếu có group_id."""
+        if not getattr(entity, "forum", False):
+            return []
+        topics: dict[int, dict[str, Any]] = {}
+        offset_date, offset_id, offset_topic = None, 0, 0
+        for _ in range(10):  # tối đa ~1000 chủ đề
+            res = await client(functions.messages.GetForumTopicsRequest(
+                peer=entity, offset_date=offset_date, offset_id=offset_id, offset_topic=offset_topic, limit=100))
+            page = [t for t in getattr(res, "topics", []) if isinstance(t, types.ForumTopic)]
+            for t in page:
+                topics[int(t.id)] = {"topic_id": int(t.id), "title": t.title or f"#{t.id}",
+                                     "closed": 1 if t.closed else 0, "hidden": 1 if t.hidden else 0}
+            raw = getattr(res, "topics", [])
+            if len(raw) < 100 or not page:
+                break
+            last = page[-1]
+            if (offset_topic, offset_id) == (int(last.id), int(last.top_message)):
+                break
+            offset_date, offset_id, offset_topic = last.date, int(last.top_message), int(last.id)
+        if 1 not in topics:
+            topics[1] = {"topic_id": 1, "title": "General", "closed": 0, "hidden": 0}
+        rows = sorted(topics.values(), key=lambda r: (r["topic_id"] != 1, r["title"].lower()))
+        if group_id is not None:
+            await self.save_topics(group_id, rows)
+        return rows
+
+    async def save_topics(self, group_id: int, rows: list[dict[str, Any]]) -> None:
+        now = now_str()
+        for r in rows:
+            await self.db.update(
+                "INSERT INTO group_topics(group_id, topic_id, title, closed, hidden, updated_at) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(group_id, topic_id) DO UPDATE SET title=excluded.title, closed=excluded.closed, "
+                "hidden=excluded.hidden, updated_at=excluded.updated_at",
+                (group_id, r["topic_id"], r["title"], r["closed"], r["hidden"], now))
+        keep = [r["topic_id"] for r in rows]
+        await self.db.update(
+            f"DELETE FROM group_topics WHERE group_id=? AND topic_id NOT IN ({','.join('?' * len(keep))})",
+            (group_id, *keep))
+        await self.db.update("UPDATE groups SET is_forum=1 WHERE id=?", (group_id,))
+        # Cập nhật lại tên chủ đề đang chọn (nếu admin đổi tên).
+        await self.db.update(
+            "UPDATE groups SET topic_title=(SELECT title FROM group_topics t WHERE t.group_id=groups.id "
+            "AND t.topic_id=groups.topic_id) WHERE id=? AND topic_id IS NOT NULL "
+            "AND EXISTS (SELECT 1 FROM group_topics t WHERE t.group_id=groups.id AND t.topic_id=groups.topic_id)",
+            (group_id,))
+
+    async def list_topics(self, group_id: int) -> list[dict[str, Any]]:
+        return await self.db.fetchall(
+            "SELECT topic_id, title, closed, hidden, updated_at FROM group_topics WHERE group_id=? "
+            "ORDER BY topic_id<>1, LOWER(title)", (group_id,))
+
+    async def refresh_group_topics(self, group_id: int, account_id: int | None = None) -> list[dict[str, Any]]:
+        """Tải lại danh sách chủ đề từ Telegram (dùng tài khoản phụ trách hoặc tài khoản chỉ định)."""
+        group = await self.db.get_group(group_id)
+        if not group:
+            raise GroupError("Nhóm không tồn tại")
+        account_id = account_id or group.get("account_id")
+        if not account_id:
+            raise GroupError("Nhóm chưa được gán tài khoản phụ trách")
+        try:
+            async with self.accounts.lock(int(account_id)):
+                client = await self.accounts.get_client(int(account_id))
+                entity = await self.resolve_entity(client, group)
+                if not getattr(entity, "forum", False):
+                    await self.db.update("UPDATE groups SET is_forum=0 WHERE id=?", (group_id,))
+                    raise GroupError("Nhóm này không chia Chủ đề (không phải nhóm Forum)")
+                rows = await self.fetch_topics(client, entity, group_id)
+        except errors.RPCError as exc:
+            raise GroupError(f"Lỗi Telegram khi đọc danh sách chủ đề: {exc}") from exc
+        except AccountError as exc:
+            raise GroupError(str(exc)) from exc
+        await hub.broadcast("group", {"id": group_id})
+        return rows
+
+    async def set_group_topic(self, group_id: int, topic_id: Any) -> dict[str, Any]:
+        """Chọn chủ đề mặc định của nhóm (AI đọc/trả lời + Lịch gửi). 0/1/None = General."""
+        group = await self.db.get_group(group_id)
+        if not group:
+            raise GroupError("Nhóm không tồn tại")
+        tid = int(topic_id or 0)
+        if tid <= 1:
+            await self.db.update_fields("groups", group_id, {"topic_id": None, "topic_title": "General"})
+        else:
+            t = await self.db.fetchone("SELECT title, closed FROM group_topics WHERE group_id=? AND topic_id=?",
+                                       (group_id, tid))
+            if not t:
+                raise GroupError("Chủ đề không có trong danh sách — bấm «Tải lại chủ đề» rồi chọn lại")
+            await self.db.update_fields("groups", group_id, {"topic_id": tid, "topic_title": t["title"]})
+        await log_activity(self.db, "GROUP_TOPIC", group_id=group_id, status="SET",
+                           detail=f"Chọn chủ đề đăng: {'General' if tid <= 1 else tid}")
+        await hub.broadcast("group", {"id": group_id})
+        result = await self.get_group_full(group_id)
+        assert result is not None
+        return result
+
+    async def mark_topic(self, group_id: int, topic_id: int | None, code: str) -> None:
+        """Telegram báo chủ đề đóng / bị xoá → ghi nhận vào DB để giao diện cảnh báo, không chọn nhầm."""
+        tid = int(topic_id or 1)
+        if code == "TOPIC_CLOSED":
+            n = await self.db.update(
+                "UPDATE group_topics SET closed=1, updated_at=? WHERE group_id=? AND topic_id=?",
+                (now_str(), group_id, tid))
+            if not n:
+                await self.db.update(
+                    "INSERT OR IGNORE INTO group_topics(group_id, topic_id, title, closed, hidden, updated_at) "
+                    "VALUES (?,?,?,1,0,?)", (group_id, tid, "General" if tid == 1 else f"#{tid}", now_str()))
+        else:
+            await self.db.update("DELETE FROM group_topics WHERE group_id=? AND topic_id=?", (group_id, tid))
+        await hub.broadcast("group", {"id": group_id})
+
     async def _resolve_topic(self, client: TelegramClient, entity: Any, chat_ref: str) -> tuple[int | None, str | None]:
         """Link dạng t.me/nhom/<số> vào nhóm có Chủ đề → tìm chủ đề (topic) tương ứng.
 
@@ -536,6 +650,12 @@ class GroupManager:
                 entity = await self._resolve_new(client, chat_ref, join)
                 perms = await self.read_permissions(client, entity)
                 topic_id, topic_title = await self._resolve_topic(client, entity, chat_ref)
+                topics: list[dict[str, Any]] = []
+                if getattr(entity, "forum", False):
+                    try:
+                        topics = await self.fetch_topics(client, entity)
+                    except errors.RPCError as exc:  # danh sách chủ đề là phụ, không chặn việc thêm nhóm
+                        logger.warning("Không đọc được danh sách chủ đề %s: %s", chat_ref, exc)
         except errors.RPCError as exc:
             await self.breaker.handle(exc, account_id=account_id, context=f"Thêm nhóm {chat_ref}")
             raise GroupError(f"Lỗi Telegram: {exc}") from exc
@@ -562,6 +682,7 @@ class GroupManager:
             "last_inspected_at": now_str(),
             "topic_id": topic_id,
             "topic_title": topic_title,
+            "is_forum": 1 if getattr(entity, "forum", False) else 0,
         }
         if existing:
             group_id = existing["id"]
@@ -586,6 +707,8 @@ class GroupManager:
                 [tg_chat_id, shift_str(random.uniform(60, 300)), now_str(), *fields.values()],
             )
         await self.db.update("INSERT OR IGNORE INTO account_groups(account_id, group_id) VALUES (?,?)", (account_id, group_id))
+        if topics:
+            await self.save_topics(group_id, topics)
         await log_activity(
             self.db, "ADD_GROUP", account_id=account_id, group_id=group_id, status="OK",
             detail=f"{perms['title']} | {perms['permission_note']}",
@@ -672,6 +795,13 @@ class GroupManager:
                 client = await self.accounts.get_client(account_id, retry=(source != "manual"))
                 entity = await self.resolve_entity(client, group)
                 synced = await self.sync_permissions(client, entity, group, source=source)
+                if getattr(entity, "forum", False):
+                    try:
+                        await self.fetch_topics(client, entity, group_id)
+                    except errors.RPCError as exc:
+                        logger.warning("Không đọc được danh sách chủ đề nhóm %s: %s", group_id, exc)
+                elif group.get("is_forum"):
+                    await self.db.update("UPDATE groups SET is_forum=0 WHERE id=?", (group_id,))
         except errors.RPCError as exc:
             await self.breaker.handle(exc, account_id=account_id, group_id=group_id, context="Kiểm tra quyền nhóm")
             raise GroupError(f"Lỗi Telegram: {exc}") from exc
@@ -735,6 +865,7 @@ class GroupManager:
                 await client.delete_dialog(entity)
             except (AccountError, GroupError, errors.RPCError) as exc:
                 logger.warning("Không rời được nhóm %s: %s", group_id, exc)
+        await self.db.update("DELETE FROM group_topics WHERE group_id=?", (group_id,))
         await self.db.update("DELETE FROM groups WHERE id=?", (group_id,))
         await log_activity(self.db, "DELETE_GROUP", status="DELETED",
                            detail=f"Xoá nhóm {group.get('title') or group['chat_ref']}")

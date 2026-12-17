@@ -316,6 +316,17 @@ CREATE TABLE IF NOT EXISTS account_groups (
     PRIMARY KEY (account_id, group_id)
 );
 
+-- Danh sách chủ đề (Topics) của nhóm dạng Forum: chọn đúng chủ đề cần đăng, đánh dấu chủ đề bị khoá.
+CREATE TABLE IF NOT EXISTS group_topics (
+    group_id    INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    topic_id    INTEGER NOT NULL,
+    title       TEXT,
+    closed      INTEGER NOT NULL DEFAULT 0,
+    hidden      INTEGER NOT NULL DEFAULT 0,
+    updated_at  TEXT,
+    PRIMARY KEY (group_id, topic_id)
+);
+
 CREATE TABLE IF NOT EXISTS dm_replies (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id    INTEGER,
@@ -407,6 +418,18 @@ class Database:
             await self._conn.execute("ALTER TABLE groups ADD COLUMN topic_id INTEGER")
         if "topic_title" not in g_cols:
             await self._conn.execute("ALTER TABLE groups ADD COLUMN topic_title TEXT")
+        if "is_forum" not in g_cols:
+            await self._conn.execute("ALTER TABLE groups ADD COLUMN is_forum INTEGER NOT NULL DEFAULT 0")
+            await self._conn.execute(
+                "UPDATE groups SET is_forum=1 WHERE topic_id IS NOT NULL OR topic_title='General'")
+        # Lịch gửi: chọn chủ đề riêng cho từng nhóm (NULL = theo chủ đề của nhóm, 1 = General).
+        t_cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(scheduled_targets)")}
+        if "topic_id" not in t_cols:
+            await self._conn.execute("ALTER TABLE scheduled_targets ADD COLUMN topic_id INTEGER")
+        # Lịch gửi: AI viết lại mẫu tin mỗi lần gửi (tránh nhiều tài khoản gửi giống hệt nhau).
+        p_cols = {r["name"] for r in await self.fetchall("PRAGMA table_info(scheduled_posts)")}
+        if "ai_rewrite" not in p_cols:
+            await self._conn.execute("ALTER TABLE scheduled_posts ADD COLUMN ai_rewrite INTEGER NOT NULL DEFAULT 0")
         if "dm_templates" not in acc_cols:
             await self._conn.execute("ALTER TABLE accounts ADD COLUMN dm_templates TEXT")
         # Kịch bản AI riêng cho từng tài khoản (dùng cho mọi nhóm của tài khoản; trống = System Prompt chung).

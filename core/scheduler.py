@@ -21,6 +21,8 @@ from core.account_manager import AccountError, AccountManager
 from core.events import hub, log_activity
 from core.group_manager import GroupError, GroupManager
 from core.safety import CircuitBreaker, account_ready, group_ready
+from core.tg_send import (TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, rpc_code, send_text, topic_reply_to,
+                          typing_pause, typing_seconds)
 from database import TIME_FMT, Database, now_str, shift_str, today_str
 
 logger = logging.getLogger("crm.scheduler")
@@ -30,8 +32,9 @@ NETWORK_ERRORS: tuple[type[BaseException], ...] = (ConnectionError, OSError, asy
 
 # Mã lỗi Telegram hay gặp khi đăng nhóm → giải thích ngắn + cách xử lý (hiện ở cột Trạng thái).
 TG_HINTS = {
-    "TOPIC_CLOSED": "chủ đề này đang đóng, nhóm chỉ cho đăng ở chủ đề khác → thêm lại nhóm bằng link chủ đề cần đăng",
-    "TOPIC_DELETED": "chủ đề đã bị xoá → thêm lại nhóm bằng link chủ đề mới",
+    "TOPIC_CLOSED": "chủ đề này đang KHOÁ (chỉ admin được đăng) → đã đánh dấu 🔒; chọn chủ đề khác cho nhóm (nút 📌 ở tab Nhóm hoặc trong Lịch gửi)",
+    "TOPIC_DELETED": "chủ đề đã bị xoá → bấm 📌 ở tab Nhóm, «Tải lại chủ đề» rồi chọn chủ đề khác",
+    "TOPIC_ID_INVALID": "chủ đề không tồn tại → bấm 📌 ở tab Nhóm, «Tải lại chủ đề» rồi chọn lại",
     "CHAT_GUEST_SEND_FORBIDDEN": "tài khoản chưa tham gia nhóm → vào nhóm bằng tài khoản này rồi bấm 🔄",
     "CHAT_WRITE_FORBIDDEN": "tài khoản không có quyền gửi tin trong nhóm/chủ đề này",
     "CHAT_SEND_PLAIN_FORBIDDEN": "nhóm không cho gửi tin chữ",
@@ -43,13 +46,17 @@ TG_HINTS = {
 }
 
 
-def tg_error_text(exc: Exception, group: dict[str, Any] | None = None) -> str:
-    code = str(getattr(exc, "message", "") or type(exc).__name__).upper()
+def tg_error_text(exc: Exception, group: dict[str, Any] | None = None, topic_id: Any = "group") -> str:
+    """Mã lỗi Telegram + giải thích. topic_id = chủ đề thực tế đã gửi ("group" = theo nhóm)."""
+    code = rpc_code(exc)
     hint = TG_HINTS.get(code, "")
     if not hint and "TOPIC" in code:
-        hint = "lỗi chủ đề → thêm lại nhóm bằng link chủ đề cần đăng (VD t.me/tennhom/123)"
-    if group is not None and not group.get("topic_id") and group.get("topic_title") == "General" and "TOPIC" not in code:
-        hint = (hint + "; " if hint else "") + "nhóm có nhiều Chủ đề mà đang đăng vào General → thêm lại nhóm bằng link chủ đề cần đăng"
+        hint = "lỗi chủ đề → bấm 📌 ở tab Nhóm để chọn lại chủ đề cần đăng"
+    if group is not None:
+        tid = group.get("topic_id") if topic_id == "group" else topic_id
+        forum = group.get("is_forum") or group.get("topic_title") == "General" or group.get("topic_id")
+        if forum and not topic_reply_to(tid) and "TOPIC" not in code:
+            hint = (hint + "; " if hint else "") + "nhóm có nhiều Chủ đề mà đang đăng vào General → chọn chủ đề cần đăng (nút 📌)"
     return f"{code}: {hint}" if hint else code
 _SPIN = re.compile(r"\{([^{}]*\|[^{}]*)\}")
 _SEP = re.compile(r"^\s*-{3,}\s*$", re.M)
@@ -78,6 +85,7 @@ class Scheduler:
     def __init__(self, db: Database, accounts: AccountManager, groups: GroupManager,
                  breaker: CircuitBreaker, working_hours_ok: Any) -> None:
         self.db = db
+        self.ai: Any = None  # AIEngine (gán sau khi khởi tạo) — dùng cho tuỳ chọn "AI viết lại mỗi lần gửi"
         self.accounts = accounts
         self.groups = groups
         self.breaker = breaker
@@ -148,7 +156,7 @@ class Scheduler:
             return
         rn = int(post.get("round_no") or 1)
         pending = await self.db.fetchall(
-            "SELECT post_id, group_id, last_index, next_run_at FROM scheduled_targets "
+            "SELECT post_id, group_id, last_index, next_run_at, topic_id FROM scheduled_targets "
             "WHERE post_id=? AND COALESCE(done_round, 0) < ? ORDER BY group_id", (post["id"], rn))
         if not pending:
             # Xong vòng → nghỉ rồi bắt đầu vòng mới.
@@ -207,6 +215,102 @@ class Scheduler:
                 params.append(val)
         return int(await self.db.fetchval(sql, params, 0))
 
+    # ------------------------------------------------------------ gửi tin
+    @staticmethod
+    def target_topic(row: dict[str, Any], group: dict[str, Any]) -> int | None:
+        """Chủ đề thực tế để đăng: chủ đề riêng của lịch cho nhóm này > chủ đề của nhóm. 1/None = General."""
+        if row.get("topic_id") is not None:
+            return int(row["topic_id"])
+        return int(group["topic_id"]) if group.get("topic_id") else None
+
+    async def _compose(self, post: dict[str, Any], templates: list[str], last_index: Any) -> tuple[int, str]:
+        """Chọn mẫu ngẫu nhiên (không lặp mẫu vừa gửi) → spintax → (tuỳ chọn) AI viết lại cho khác đi."""
+        choices = list(range(len(templates)))
+        if len(choices) > 1 and last_index in choices:
+            choices.remove(last_index)
+        idx = random.choice(choices)
+        text = spin(templates[idx])[:4000]
+        if post.get("ai_rewrite") and self.ai is not None and not self.ai.quota_paused():
+            try:
+                text = (await self.ai.rewrite_post(text))[:4000] or text
+            except Exception as exc:  # noqa: BLE001 — AI lỗi/hết lượt → gửi bản spintax gốc
+                logger.info("AI viết lại lỗi, dùng mẫu gốc: %s", exc)
+        return idx, text
+
+    async def _deliver(self, account_id: int, group: dict[str, Any], text: str, topic_id: int | None) -> Any:
+        """Lấy entity nhóm → "đang nhập..." (đúng chủ đề) 3–8 giây theo độ dài → gửi văn bản thuần."""
+        async with self.accounts.lock(account_id):
+            client = await self.accounts.get_client(account_id, retry=True)
+            entity = await self.groups.resolve_entity(client, group)
+            reply_to = topic_reply_to(topic_id)
+            seconds = typing_seconds(text, await self.db.get_float("TYPING_MIN_SECONDS", 3),
+                                     await self.db.get_float("TYPING_MAX_SECONDS", 8))
+            await typing_pause(client, entity, seconds, reply_to)
+            return await send_text(client, entity, text, reply_to=reply_to)
+
+    async def _on_rpc_error(self, exc: errors.RPCError, post: dict[str, Any], group: dict[str, Any],
+                            account_id: int, text: str, topic_id: int | None) -> None:
+        code = rpc_code(exc)
+        if code in TOPIC_CLOSED_CODES | TOPIC_GONE_CODES:
+            # Lỗi riêng của chủ đề: ghi nhận chủ đề khoá/mất, KHÔNG phạt tài khoản/nhóm.
+            await self.groups.mark_topic(int(group["id"]), topic_id, code)
+            kind = code
+        else:
+            kind = await self.breaker.handle(exc, account_id=account_id, group_id=int(group["id"]),
+                                             context=f"Lịch gửi «{post['name']}»")
+        await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=int(group["id"]),
+                           status="FAILED", reply_text=text,
+                           detail=f"Lịch «{post['name']}»: {kind} — {tg_error_text(exc, group, topic_id)} | {exc}"[:500])
+
+    async def test_send(self, post_id: int, group_id: int) -> dict[str, Any]:
+        """Nút "Test gửi 1 tin": gửi NGAY 1 tin của lịch vào 1 nhóm/chủ đề, trả về chi tiết lỗi Telethon nếu có.
+        Không tính vào vòng; vẫn ghi lịch sử gửi."""
+        post = await self.db.fetchone("SELECT * FROM scheduled_posts WHERE id=?", (post_id,))
+        row = await self.db.fetchone("SELECT * FROM scheduled_targets WHERE post_id=? AND group_id=?", (post_id, group_id))
+        if not post or not row:
+            return {"ok": False, "error": "Không tìm thấy lịch hoặc nhóm trong lịch"}
+        templates = split_templates(post["templates"])
+        group = await self.db.get_group(group_id)
+        if not templates or not group:
+            return {"ok": False, "error": "Lịch chưa có mẫu tin hoặc nhóm đã bị xoá"}
+        sender_id = post.get("account_id") or group.get("account_id")
+        account = await self.db.get_account(sender_id) if sender_id else None
+        ok, why = account_ready(account)
+        if not ok:
+            return {"ok": False, "error": why if account else "Nhóm chưa gán tài khoản phụ trách"}
+        topic_id = self.target_topic(row, group)
+        topic_title = await self._topic_title(group, topic_id)
+        idx, text = await self._compose(post, templates, row.get("last_index"))
+        account_id = int(account["id"])
+        info = {"account_id": account_id, "group": group.get("title") or group.get("chat_ref"),
+                "topic_id": topic_id, "topic": topic_title, "text": text}
+        try:
+            sent = await self._deliver(account_id, group, text, topic_id)
+        except errors.RPCError as exc:
+            await self._on_rpc_error(exc, post, group, account_id, text, topic_id)
+            await self._set(row, now_str(), f"Test lỗi: {tg_error_text(exc, group, topic_id)}")
+            return {**info, "ok": False, "code": rpc_code(exc), "error": tg_error_text(exc, group, topic_id),
+                    "raw": f"{type(exc).__name__}: {exc}"}
+        except (AccountError, GroupError) as exc:
+            return {**info, "ok": False, "error": str(exc), "raw": f"{type(exc).__name__}: {exc}"}
+        except NETWORK_ERRORS as exc:
+            return {**info, "ok": False, "error": "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại",
+                    "raw": f"{type(exc).__name__}: {exc}"}
+        await self.db.insert(
+            "INSERT INTO scheduled_sends(post_id, group_id, account_id, message_id, text, sent_at) VALUES (?,?,?,?,?,?)",
+            (post_id, group_id, account_id, sent.id, text, now_str()))
+        await log_activity(self.db, "SCHEDULED", account_id=account_id, group_id=group_id, status="TEST_SENT",
+                           reply_text=text, detail=f"Test lịch «{post['name']}» → {topic_title} · message_id {sent.id}")
+        await self._set(row, now_str(), f"Test gửi OK lúc {datetime.now().strftime('%H:%M')} → {topic_title}", last_index=idx)
+        return {**info, "ok": True, "message_id": sent.id}
+
+    async def _topic_title(self, group: dict[str, Any], topic_id: int | None) -> str:
+        if not topic_reply_to(topic_id):
+            return "General" if (group.get("is_forum") or group.get("topic_title")) else "nhóm (không chia chủ đề)"
+        t = await self.db.fetchone("SELECT title FROM group_topics WHERE group_id=? AND topic_id=?",
+                                   (group["id"], topic_id))
+        return (t or {}).get("title") or (group.get("topic_title") if group.get("topic_id") == topic_id else None) or f"#{topic_id}"
+
     # ------------------------------------------------------------ một lượt
     async def _process(self, row: dict[str, Any], post: dict[str, Any]) -> str:
         """Gửi 1 nhóm. Trả về: sent | skip (bỏ qua nhóm này trong vòng) | wait (thử lại nhóm này sau) | hours."""
@@ -252,31 +356,15 @@ class Scheduler:
                 await self._set(row, shift_str(wait + random.uniform(2, 10)), f"Slow Mode: chờ ~{int(wait)}s")
                 return "wait"
 
-        # Chọn mẫu ngẫu nhiên, tránh lặp lại đúng mẫu vừa gửi ở nhóm này.
-        choices = list(range(len(templates)))
-        if len(choices) > 1 and row.get("last_index") in choices:
-            choices.remove(row["last_index"])
-        idx = random.choice(choices)
-        text = spin(templates[idx])[:4000]
+        idx, text = await self._compose(post, templates, row.get("last_index"))
+        topic_id = self.target_topic(row, group)
 
         account_id, group_id = int(account["id"]), int(group["id"])
         try:
-            async with self.accounts.lock(account_id):
-                client = await self.accounts.get_client(account_id, retry=True)
-                entity = await self.groups.resolve_entity(client, group)
-                t_min = max(1.0, await self.db.get_float("TYPING_MIN_SECONDS", 3))
-                t_max = max(t_min, await self.db.get_float("TYPING_MAX_SECONDS", 8))
-                async with client.action(entity, "typing"):
-                    await asyncio.sleep(min(t_max, max(t_min, len(text) / 18)) + random.uniform(0, 1.5))
-                # Nhóm có Chủ đề: đăng đúng vào chủ đề đã chọn (reply_to = id chủ đề).
-                topic_id = int(group["topic_id"]) if group.get("topic_id") else None
-                sent = await client.send_message(entity, text, reply_to=topic_id, link_preview=False)
+            sent = await self._deliver(account_id, group, text, topic_id)
         except errors.RPCError as exc:
-            kind = await self.breaker.handle(exc, account_id=account_id, group_id=group_id,
-                                             context=f"Lịch gửi «{post['name']}»")
-            await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
-                               status="FAILED", reply_text=text, detail=f"Lịch «{post['name']}»: {kind} — {exc}"[:300])
-            await self._set(row, now_str(), f"Lỗi Telegram {tg_error_text(exc, group)} (bỏ qua vòng này)")
+            await self._on_rpc_error(exc, post, group, account_id, text, topic_id)
+            await self._set(row, now_str(), f"Lỗi Telegram {tg_error_text(exc, group, topic_id)} (bỏ qua vòng này)")
             return "skip"
         except (AccountError, GroupError) as exc:
             await self._set(row, now_str(), f"Bỏ qua: {exc}")

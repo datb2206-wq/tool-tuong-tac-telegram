@@ -1198,10 +1198,50 @@ async function impAdd(btn) {
   const r = await act(() => api('POST', '/api/groups/bulk', {refs, account_id: acc, tag: $('#impTag').value || null, join: false}));
   if (r) { toast(T('Đang thêm {0} nhóm, danh sách sẽ tự cập nhật (mỗi nhóm vài giây)', r.count), 'ok'); closeModal(); }
 }
+function isForum(g) { return !!(g && (g.is_forum || g.topic_id || g.topic_title === 'General')); }
 function topicBadge(g) {
-  if (g.topic_id) return `<div class="text-[11px] text-indigo-700" title="${T('Chỉ đọc và đăng trong chủ đề này')}">📌 ${T('Chủ đề')}: <b data-no-i18n>${esc(g.topic_title || '#' + g.topic_id)}</b></div>`;
-  if (g.topic_title === 'General') return `<div class="text-[11px] text-amber-700" title="${T('Nhóm có nhiều Chủ đề. Muốn chỉ đăng vào 1 chủ đề: thêm lại nhóm bằng link của chủ đề đó (VD t.me/tennhom/123).')}">📌 ${T('Chủ đề: General (chung)')}</div>`;
-  return '';
+  if (!isForum(g)) return '';
+  const lock = g.topic_closed ? ` <span class="text-red-600" title="${T('Chủ đề đang khoá: chỉ admin đăng được')}">🔒 ${T('đang khoá')}</span>` : '';
+  const more = g.topic_count ? ` <span class="text-slate-400">(${T('{0} chủ đề', g.topic_count)})</span>` : '';
+  if (g.topic_id) return `<button class="text-[11px] text-indigo-700 hover:underline text-left" title="${T('Chỉ đọc và đăng trong chủ đề này. Bấm để chọn chủ đề khác.')}" onclick="openTopicPicker(${g.id})">📌 ${T('Chủ đề')}: <b data-no-i18n>${esc(g.topic_title || '#' + g.topic_id)}</b> ▾${lock}${more}</button>`;
+  return `<button class="text-[11px] text-amber-700 hover:underline text-left" title="${T('Nhóm có nhiều Chủ đề. Bấm để chọn đúng chủ đề cần đăng.')}" onclick="openTopicPicker(${g.id})">📌 ${T('Chủ đề: General (chung)')} ▾${lock}${more}</button>`;
+}
+let TP_ROWS = [];
+async function openTopicPicker(gid, refresh) {
+  const g = GROUPS.find(x => x.id === gid) || {};
+  openModal(`<div class="text-lg font-bold mb-1">📌 ${T('Chọn chủ đề cần đăng')} · <span data-no-i18n>${esc(g.title || g.chat_ref || '#' + gid)}</span></div>
+    <div class="text-xs text-slate-500 mb-2">${T('AI chỉ đọc/trả lời và Lịch gửi chỉ đăng trong chủ đề được chọn. Chủ đề 🔒 đang khoá (chỉ admin đăng được) — không chọn được.')}</div>
+    <div class="flex gap-2 mb-2"><input id="tpSearch" class="inp flex-1" placeholder="${T('Tìm chủ đề...')}" oninput="tpRender(${gid})">
+      <button class="btn btn-s" onclick="openTopicPicker(${gid}, true)">🔄 ${T('Tải lại chủ đề')}</button></div>
+    <div id="tpRows" class="border rounded p-2 max-h-72 overflow-auto text-sm">⏳ ${T('Đang đọc danh sách chủ đề từ Telegram...')}</div>
+    <div class="flex gap-2 justify-end mt-3"><button class="btn btn-s" onclick="closeModal()">Huỷ</button>
+      <button class="btn btn-p" onclick="saveTopicPick(${gid})">💾 Lưu</button></div>`);
+  let rows = refresh ? null : await act(() => api('GET', `/api/groups/${gid}/topics`));
+  if (!rows || !rows.length) rows = await act(() => api('GET', `/api/groups/${gid}/topics?refresh=1`));
+  TP_ROWS = rows || [];
+  if (refresh && rows) { const all = await act(() => api('GET', '/api/groups')); if (all) { GROUPS = all; renderGroups(); } }
+  tpRender(gid);
+}
+function topicOptionLabel(t) {
+  const name = t.topic_id === 1 ? (t.title && t.title !== 'General' ? 'General — ' + t.title : T('General (chung)')) : t.title;
+  return (t.closed ? '🔒 ' : '') + name + (t.closed ? ' — ' + T('đang khoá') : '') + (t.hidden ? ' (' + T('ẩn') + ')' : '');
+}
+function tpRender(gid) {
+  const g = GROUPS.find(x => x.id === gid) || {};
+  const cur = g.topic_id || 1, q = (($('#tpSearch') || {}).value || '').trim().toLowerCase();
+  const rows = TP_ROWS.filter(t => !q || (t.title || '').toLowerCase().includes(q));
+  $('#tpRows').innerHTML = rows.map(t => `<label class="flex items-center gap-2 py-1 ${t.closed ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}" ${t.closed ? `title="${T('Chủ đề đang khoá: chỉ admin đăng được')}"` : ''}>
+      <input type="radio" name="tpPick" value="${t.topic_id}" ${t.topic_id === cur ? 'checked' : ''} ${t.closed && t.topic_id !== cur ? 'disabled' : ''}>
+      <span data-no-i18n>${esc(topicOptionLabel(t))}</span> <span class="text-[11px] text-slate-400">#${t.topic_id}</span></label>`).join('')
+    || `<div class="text-slate-500">${T('Không có chủ đề nào (nhóm không chia Chủ đề?)')}</div>`;
+}
+async function saveTopicPick(gid) {
+  const el = document.querySelector('input[name=tpPick]:checked');
+  if (!el) { toast(T('Chọn 1 chủ đề'), 'warn'); return; }
+  const t = TP_ROWS.find(x => x.topic_id === parseInt(el.value));
+  if (t && t.closed && !confirm(T('Chủ đề này đang khoá (chỉ admin đăng được). Vẫn chọn?'))) return;
+  const g = await act(() => api('POST', `/api/groups/${gid}/topic`, {topic_id: parseInt(el.value)}), T('Đã chọn chủ đề cần đăng'));
+  if (g) { const i = GROUPS.findIndex(x => x.id === gid); if (i >= 0) GROUPS[i] = g; renderGroups(); closeModal(); }
 }
 async function groupBulkSchedule() {
   const ids = [...G_SEL];
@@ -1483,16 +1523,35 @@ function renderSchedules() {
           <button class="btn btn-r btn-xs" onclick="deleteSchedule(${p.id})">Xoá</button>
         </div>
       </div>
-      <table class="tbl w-full text-xs mt-2"><thead><tr class="text-left"><th>Nhóm</th><th>Tài khoản gửi</th><th>Hôm nay</th><th>Vòng này</th><th>Trạng thái</th></tr></thead><tbody>
-        ${p.targets.map(t => `<tr><td data-no-i18n>${esc(t.group_title || ('#' + t.group_id))}</td><td data-no-i18n>${esc(accShort(t.account_id) || '—')}</td><td>${t.sent_today}${p.daily_limit ? ' / ' + p.daily_limit : ''}</td>
-          <td>${t.round_done ? '<span class="text-green-700">✔ ' + T('xong') + '</span>' : '<span class="text-slate-500">⏳ ' + T('chờ') + (t.next_run_at && t.next_run_at > now_local() ? ' ' + esc(t.next_run_at.slice(11, 19)) : '') + '</span>'}</td><td class="text-slate-600">${esc(t.last_status || '')}</td></tr>`).join('')}
+      <table class="tbl w-full text-xs mt-2"><thead><tr class="text-left"><th>Nhóm</th><th>Tài khoản gửi</th><th>Hôm nay</th><th>Vòng này</th><th>Trạng thái</th><th></th></tr></thead><tbody>
+        ${p.targets.map(t => `<tr><td><span data-no-i18n>${esc(t.group_title || ('#' + t.group_id))}</span>${t.topic_title ? `<div class="text-[11px] ${t.topic_closed ? 'text-red-600' : (t.topic_id > 1 ? 'text-indigo-700' : 'text-amber-700')}">📌 <span data-no-i18n>${esc(t.topic_id > 1 ? t.topic_title : T('General (chung)'))}</span>${t.topic_closed ? ' 🔒 ' + T('đang khoá') : ''}</div>` : ''}</td>
+          <td data-no-i18n>${esc(accShort(t.account_id) || '—')}</td><td>${t.sent_today}${p.daily_limit ? ' / ' + p.daily_limit : ''}</td>
+          <td>${t.round_done ? '<span class="text-green-700">✔ ' + T('xong') + '</span>' : '<span class="text-slate-500">⏳ ' + T('chờ') + (t.next_run_at && t.next_run_at > now_local() ? ' ' + esc(t.next_run_at.slice(11, 19)) : '') + '</span>'}</td><td class="text-slate-600">${esc(t.last_status || '')}</td>
+          <td class="whitespace-nowrap"><button class="btn btn-s btn-xs" title="${T('Gửi ngay 1 tin thật vào nhóm/chủ đề này để kiểm tra')}" onclick="testScheduleSend(${p.id}, ${t.group_id}, this)">🧪 ${T('Test gửi')}</button></td></tr>`).join('')}
       </tbody></table>
     </div>`).join('') || `<div class="bg-white rounded-lg shadow p-6 text-center text-slate-500">${T('Chưa có lịch gửi nào. Bấm «＋ Tạo lịch gửi» để bắt đầu.')}</div>`;
 }
-let SCH_CHOSEN = new Set();
+let SCH_CHOSEN = new Set(), SCH_TOPICS = {}, GROUP_TOPICS = {};
+async function schLoadTopics() {
+  const r = await act(() => api('GET', '/api/group-topics'));
+  if (r) GROUP_TOPICS = r;
+  if ($('#schGroups')) schRenderGroups();
+}
+function schSetTopic(gid, v) { SCH_TOPICS[gid] = v === '' ? null : parseInt(v); }
+function schTopicSelect(g) {
+  const list = GROUP_TOPICS[g.id] || [];
+  if (!list.length) return '';
+  const own = SCH_TOPICS[g.id];
+  const groupDefault = g.topic_id ? (g.topic_title || '#' + g.topic_id) : 'General';
+  return ` <select class="inp text-[11px] py-0 max-w-[230px]" data-no-i18n title="${T('Chủ đề sẽ đăng trong nhóm này')}" onclick="event.stopPropagation()" onchange="schSetTopic(${g.id}, this.value)">
+    <option value="" ${own == null ? 'selected' : ''}>📌 ${esc(T('Theo nhóm: {0}', groupDefault))}</option>
+    ${list.map(t => `<option value="${t.topic_id}" ${own === t.topic_id ? 'selected' : ''} ${t.closed && own !== t.topic_id ? 'disabled' : ''}>${esc(topicOptionLabel(t))}</option>`).join('')}</select>`;
+}
 function openSchedule(id, preselect) {
   const p = SCHEDULES.find(x => x.id === id) || {name: '', templates: '', interval_min: 120, interval_max: 180, gap_min: 60, gap_max: 120, daily_limit: 6, respect_hours: 0, enabled: 1, account_id: null, targets: []};
   SCH_CHOSEN = new Set(preselect || (p.targets || []).map(t => t.group_id));
+  SCH_TOPICS = {};
+  (p.targets || []).forEach(t => { if (t.own_topic_id != null) SCH_TOPICS[t.group_id] = t.own_topic_id; });
   let acc = p.account_id || '';
   if (!id && preselect && preselect.length) {
     // Chọn từ tab Nhóm: nếu mọi nhóm cùng 1 tài khoản thì tự chọn tài khoản đó.
@@ -1530,6 +1589,8 @@ function openSchedule(id, preselect) {
       <summary class="cursor-pointer font-medium">⚙️ Tuỳ chọn nâng cao <span class="text-xs text-slate-500 font-normal">(${T('mặc định đã an toàn, không cần sửa')})</span></summary>
       <label class="block mt-2">Tối đa tin/nhóm/ngày (0 = không giới hạn)<input id="schLimit" type="number" min="0" class="inp w-40 ml-2" value="${p.daily_limit}"></label>
       <label class="flex items-center gap-2 mt-2"><input type="checkbox" id="schHours" ${p.respect_hours ? 'checked' : ''}> Chỉ gửi trong Giờ hoạt động (bỏ tích = gửi 24/24)</label>
+      <label class="flex items-start gap-2 mt-2"><input type="checkbox" id="schAI" class="mt-1" ${p.ai_rewrite ? 'checked' : ''}>
+        <span>🤖 ${T('AI viết lại câu chữ mỗi lần gửi')} <span class="text-xs text-slate-500">(${T('nhiều tài khoản không gửi giống hệt nhau; giữ nguyên link, @username, #hashtag, giá. Mỗi tin tốn 1 lượt Gemini — AI lỗi/hết lượt thì gửi mẫu gốc.')})</span></span></label>
       <div class="text-xs text-slate-500 mt-1">Mỗi lần gửi chọn ngẫu nhiên 1 mẫu (không lặp lại mẫu vừa gửi).
         Có thể viết <b data-no-i18n>{Chào|Xin chào|Hello}</b> để tự đổi từ ngẫu nhiên mỗi lần.</div>
     </details>
@@ -1539,6 +1600,7 @@ function openSchedule(id, preselect) {
       <button class="btn btn-p" onclick="saveSchedule(${id || 0})">💾 Lưu</button>
     </div>`);
   schRenderGroups();
+  schLoadTopics();
 }
 function schVisibleGroups() {
   const acc = parseInt($('#schAcc').value || '0');
@@ -1552,7 +1614,7 @@ function schRenderGroups() {
   const acc = parseInt($('#schAcc').value || '0');
   const list = schVisibleGroups();
   $('#schGroups').innerHTML = list.map(g => `<label class="flex items-center gap-2 py-0.5"><input type="checkbox" class="schGroup" value="${g.id}" ${SCH_CHOSEN.has(g.id) ? 'checked' : ''} onchange="schPick(${g.id}, this.checked)">
-      <span data-no-i18n>${esc(g.title || g.chat_ref)}</span>${g.topic_id ? ` <span class="text-[11px] text-indigo-700">📌 <span data-no-i18n>${esc(g.topic_title || '#' + g.topic_id)}</span></span>` : ''}${acc ? '' : ` <span class="text-[11px] text-slate-400" data-no-i18n>${esc(accShort(g.account_id) || T('chưa gán tài khoản'))}</span>`}${g.can_send_messages ? '' : ' <span class="text-red-600 text-[11px]">(' + T('không gửi được') + ')</span>'}</label>`).join('')
+      <span data-no-i18n>${esc(g.title || g.chat_ref)}</span>${(GROUP_TOPICS[g.id] || []).length ? schTopicSelect(g) : (g.topic_id ? ` <span class="text-[11px] text-indigo-700">📌 <span data-no-i18n>${esc(g.topic_title || '#' + g.topic_id)}</span></span>` : '')}${acc ? '' : ` <span class="text-[11px] text-slate-400" data-no-i18n>${esc(accShort(g.account_id) || T('chưa gán tài khoản'))}</span>`}${g.can_send_messages ? '' : ' <span class="text-red-600 text-[11px]">(' + T('không gửi được') + ')</span>'}</label>`).join('')
     || `<div class="text-slate-500">${acc ? T('Chưa thấy nhóm nào của tài khoản này. Bấm nút 🔄 cạnh ô tài khoản để đọc lại danh sách nhóm tài khoản đang tham gia.') : T('Chưa có nhóm nào, hãy thêm nhóm ở tab Nhóm trước.')}</div>`;
   schUpdateCount();
 }
@@ -1581,7 +1643,9 @@ async function saveSchedule(id) {
     interval_min: parseInt($('#schMin').value || '0'), interval_max: parseInt($('#schMax').value || '0'),
     gap_min: parseInt($('#schGapMin').value || '0'), gap_max: parseInt($('#schGapMax').value || '0'),
     daily_limit: parseInt($('#schLimit').value || '0'), respect_hours: $('#schHours').checked, enabled: $('#schOn').checked,
-    account_id: $('#schAcc').value ? parseInt($('#schAcc').value) : null, group_ids: schChosenIds()};
+    account_id: $('#schAcc').value ? parseInt($('#schAcc').value) : null, group_ids: schChosenIds(),
+    ai_rewrite: $('#schAI').checked,
+    topics: Object.fromEntries(schChosenIds().filter(g => (GROUP_TOPICS[g] || []).length).map(g => [g, SCH_TOPICS[g] ?? null]))};
   const ok = await act(() => id ? api('PUT', `/api/schedules/${id}`, body) : api('POST', '/api/schedules', body), 'Đã lưu lịch gửi');
   if (ok) { closeModal(); loadSchedules(); }
 }
@@ -1592,6 +1656,26 @@ async function toggleSchedule(id, el) {
 }
 async function runScheduleNow(id) {
   if (await act(() => api('POST', `/api/schedules/${id}/run-now`), 'Đã đưa các nhóm vào hàng chờ gửi (vẫn giãn cách giữa các tin)')) loadSchedules();
+}
+async function testScheduleSend(pid, gid, btn) {
+  const p = SCHEDULES.find(x => x.id === pid) || {}, t = (p.targets || []).find(x => x.group_id === gid) || {};
+  const where = (t.group_title || '#' + gid) + (t.topic_title ? ' → ' + (t.topic_id > 1 ? t.topic_title : 'General') : '');
+  if (!confirm(T('Gửi NGAY 1 tin thật của lịch này vào: {0}?', where))) return;
+  const done = btnBusy(btn, '⏳');
+  const r = await act(() => api('POST', `/api/schedules/${pid}/test`, {group_id: gid}));
+  done(null);
+  if (!r) return;
+  openModal(`<div class="text-lg font-bold mb-2">${r.ok ? '✅ ' + T('Gửi thử thành công') : '❌ ' + T('Gửi thử thất bại')}</div>
+    <div class="text-sm space-y-1">
+      <div><b>${T('Nhóm')}:</b> <span data-no-i18n>${esc(r.group || where)}</span></div>
+      ${r.topic ? `<div><b>${T('Chủ đề')}:</b> <span data-no-i18n>${esc(r.topic)}</span>${r.topic_id > 1 ? ' <span class="text-slate-400">#' + r.topic_id + '</span>' : ''}</div>` : ''}
+      ${r.account_id ? `<div><b>${T('Tài khoản gửi')}:</b> <span data-no-i18n>${esc(accShort(r.account_id))}</span></div>` : ''}
+      ${r.ok ? `<div class="text-green-700">message_id ${r.message_id}</div>` : `<div class="text-red-700"><b>${T('Lỗi')}:</b> <span data-no-i18n>${esc(r.error || '')}</span></div>`}
+      ${r.raw ? `<div class="text-xs text-slate-500">Telethon:</div><pre class="bg-slate-100 rounded p-2 text-xs whitespace-pre-wrap" data-no-i18n>${esc(r.raw)}</pre>` : ''}
+      ${r.text ? `<div class="text-xs text-slate-500">${T('Nội dung đã gửi')}:</div><pre class="bg-slate-50 border rounded p-2 text-xs whitespace-pre-wrap max-h-40 overflow-auto" data-no-i18n>${esc(r.text)}</pre>` : ''}
+    </div>
+    <div class="flex justify-end mt-3"><button class="btn btn-p" onclick="closeModal()">OK</button></div>`);
+  loadSchedules();
 }
 async function deleteSchedule(id) {
   if (!confirm('Xoá lịch gửi này?')) return;

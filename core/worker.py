@@ -13,6 +13,8 @@ from telethon import errors, types, utils
 
 from core.account_manager import AccountError, AccountManager
 from core.ai_engine import AIDecision, AIEngine, AIError, AIQuotaError, ChatMessage, ReplyAction, parse_emojis
+from core.tg_send import (TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, rpc_code, send_text, topic_reply_to,
+                          typing_pause, typing_seconds)
 from core.events import hub, log_activity
 from core.group_manager import GroupError, GroupManager, links_allowed_by_rights  # noqa: F401 (re-export)
 from core.safety import AdminNotifier, CircuitBreaker, account_ready, group_ready, is_paused
@@ -784,26 +786,29 @@ class Worker:
             async with self.accounts.lock(account_id):
                 client = await self.accounts.get_client(account_id, retry=True)
                 entity = await self.groups.resolve_entity(client, group)
-                t_min = max(1.0, await self.db.get_float("TYPING_MIN_SECONDS", 3))
-                t_max = max(t_min, await self.db.get_float("TYPING_MAX_SECONDS", 8))
-                typing_seconds = min(t_max, max(t_min, len(draft["reply_text"]) / 18)) + random.uniform(0, 1.5)
-                async with client.action(entity, "typing"):
-                    await asyncio.sleep(typing_seconds)
-                topic_id = int(group["topic_id"]) if group.get("topic_id") else None
+                topic_id = topic_reply_to(group.get("topic_id"))
+                seconds = typing_seconds(draft["reply_text"], await self.db.get_float("TYPING_MIN_SECONDS", 3),
+                                         await self.db.get_float("TYPING_MAX_SECONDS", 8))
+                await typing_pause(client, entity, seconds, topic_id)  # "đang nhập..." đúng chủ đề
                 reply_to = draft["target_message_id"] if draft["action"] == "QUOTE_REPLY" else topic_id
                 try:
-                    sent = await client.send_message(entity, draft["reply_text"], reply_to=reply_to,
-                                                     link_preview=False)
+                    sent = await send_text(client, entity, draft["reply_text"], reply_to=reply_to)
                 except errors.RPCError as exc:
                     if reply_to and reply_to != topic_id and ("REPLY" in str(exc).upper() or "MSG_ID_INVALID" in str(exc).upper()):
                         # Tin gốc đã bị xoá → gửi thường (vẫn trong đúng chủ đề nếu có).
-                        sent = await client.send_message(entity, draft["reply_text"], reply_to=topic_id, link_preview=False)
+                        sent = await send_text(client, entity, draft["reply_text"], reply_to=topic_id)
                     else:
                         raise
                 # Đánh dấu tin gốc của khách là đã được CSKH xử lý bằng một reaction.
                 if draft["action"] == "QUOTE_REPLY" and draft["target_message_id"]:
                     await self._mark_handled(client, entity, int(draft["target_message_id"]))
         except errors.RPCError as exc:
+            code = rpc_code(exc)
+            if code in TOPIC_CLOSED_CODES | TOPIC_GONE_CODES:
+                # Chủ đề bị khoá / xoá: ghi nhận để giao diện cảnh báo 🔒, không phạt tài khoản.
+                await self.groups.mark_topic(group_id, group.get("topic_id"), code)
+                await self._fail(draft, f"{code}: chủ đề đang khoá hoặc đã bị xoá → chọn chủ đề khác (nút 📌 ở tab Nhóm)")
+                return "FAILED"
             kind = await self.breaker.handle(exc, account_id=account_id, group_id=group_id,
                                              context=f"Gửi bản nháp #{draft_id}")
             if kind in RETRYABLE_KINDS:
