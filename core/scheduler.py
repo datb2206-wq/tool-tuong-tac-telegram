@@ -43,6 +43,9 @@ TG_HINTS = {
     "CHANNEL_PRIVATE": "tài khoản không còn trong nhóm (bị kick hoặc nhóm riêng tư)",
     "CHAT_ADMIN_REQUIRED": "chỉ admin được đăng ở đây",
     "PEER_ID_INVALID": "tài khoản chưa tham gia nhóm → vào nhóm bằng tài khoản này rồi bấm 🔄",
+    "FROZEN_METHOD_INVALID": "tài khoản bị Telegram ĐÓNG BĂNG → đã dừng tài khoản; nhắn @SpamBot để xem lý do/kháng nghị",
+    "FROZEN_PARTICIPANT_MISSING": "tài khoản bị Telegram ĐÓNG BĂNG → đã dừng tài khoản; nhắn @SpamBot để xem lý do/kháng nghị",
+    "USER_DEACTIVATED_BAN": "tài khoản bị Telegram KHOÁ (ban) → đã dừng tài khoản",
 }
 
 

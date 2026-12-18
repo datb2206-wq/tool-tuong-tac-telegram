@@ -546,6 +546,12 @@ KHI THẤY BÁO "SPAM" / "BỊ CHẶN" - LỖI DO TOOL HAY DO TELEGRAM?
     từ chối thật ở bước được đánh dấu ✗ (VD CHAT_WRITE_FORBIDDEN,
     USER_BANNED_IN_CHANNEL, SLOWMODE_WAIT, TOPIC_CLOSED, PEER_FLOOD).
   Cửa sổ kết quả của 🧪 Test gửi cũng hiện "Nguồn lỗi" + các bước này.
+  Tài khoản bị Telegram ĐÓNG BĂNG (FROZEN_METHOD_INVALID) hoặc KHOÁ
+  (USER_DEACTIVATED_BAN): phần mềm dừng ngay tài khoản đó, mọi lịch gửi
+  bỏ qua tài khoản này, nhãn @SpamBot hiện FROZEN (đỏ đậm) và gửi cảnh
+  báo qua bot admin. Phần mềm KHÔNG gỡ khoá được - nhắn @SpamBot trên
+  tài khoản đó để xem lý do / kháng nghị; khi đã được gỡ thì bấm
+  "Mở lại" tài khoản ở tab Tài khoản.
   Lưu ý: tin gửi thành công (có message_id) mà sau đó biến mất = bị bot
   quản trị của nhóm xoá (thường do luật nhóm về hashtag/quảng cáo trong
   chủ đề đó), không phải lỗi gửi.

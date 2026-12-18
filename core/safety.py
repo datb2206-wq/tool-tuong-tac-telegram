@@ -32,6 +32,15 @@ DEAD_SESSION_ERRORS: tuple[type[BaseException], ...] = (
     errors.AuthKeyDuplicatedError,
 )
 
+# Tài khoản bị Telegram ĐÓNG BĂNG (frozen): đăng nhập vẫn được nhưng mọi thao tác gửi/tham gia bị từ chối.
+FROZEN_CODES = {"FROZEN_METHOD_INVALID", "FROZEN_PARTICIPANT_MISSING"}
+
+
+def is_frozen_error(exc: BaseException) -> bool:
+    from core.tg_send import rpc_code  # tránh import vòng
+    return isinstance(exc, errors.RPCError) and rpc_code(exc) in FROZEN_CODES
+
+
 GROUP_FORBIDDEN_ERRORS: tuple[type[BaseException], ...] = (
     errors.ChatWriteForbiddenError,
     errors.ChatRestrictedError,
@@ -52,7 +61,8 @@ def account_ready(account: dict[str, Any] | None) -> tuple[bool, str]:
     if not account.get("enabled"):
         return False, "Tài khoản đang bị tắt"
     if account.get("status") != "LIVE":
-        return False, f"Trạng thái tài khoản: {account.get('status')}"
+        detail = account.get("status_detail") or account.get("pause_reason")
+        return False, f"Trạng thái tài khoản: {account.get('status')}" + (f" ({detail})" if detail else "")
     if is_paused(account.get("paused_until")):
         return False, f"Tạm dừng tới {account['paused_until']}: {account.get('pause_reason') or ''}"
     return True, ""
@@ -344,6 +354,19 @@ class CircuitBreaker:
                 else:
                     await self.pause_account(account_id, shift_str(wait), f"FloodWait {exc.seconds}s")
                     message += f" (lần {strikes}/{limit} trong {window} phút)"
+        elif is_frozen_error(exc):
+            kind = "FROZEN"
+            message = ("Telegram ĐÓNG BĂNG tài khoản (FROZEN) → đã dừng tài khoản và mọi lịch gửi của nó. "
+                       "Vào app Telegram của tài khoản / nhắn @SpamBot để xem lý do và kháng nghị.")
+            if account_id:
+                await self.pause_account(account_id, FOREVER, "Telegram đóng băng tài khoản (FROZEN)",
+                                         status="PAUSED", status_detail="Bị Telegram đóng băng (FROZEN)",
+                                         spam_status="FROZEN")
+                if self.on_account_tripped:
+                    try:
+                        await self.on_account_tripped(account_id)
+                    except Exception:  # noqa: BLE001
+                        logger.exception("Lỗi ngắt kết nối tài khoản bị đóng băng")
         elif isinstance(exc, errors.PeerFloodError):
             kind = "PEER_FLOOD"
             message = "PeerFlood: tài khoản bị Telegram giới hạn spam → ngắt tài khoản"
@@ -380,7 +403,7 @@ class CircuitBreaker:
         else:
             notify = False
 
-        level = "ERROR" if kind in ("SESSION_DEAD", "BANNED_IN_CHANNEL", "PEER_FLOOD") else "WARNING"
+        level = "ERROR" if kind in ("SESSION_DEAD", "BANNED_IN_CHANNEL", "PEER_FLOOD", "FROZEN") else "WARNING"
         await log_activity(
             self.db,
             "CIRCUIT_BREAKER" if kind != "ERROR" else "TELEGRAM_ERROR",

@@ -590,7 +590,7 @@ async function act(fn, okMsg) {
 function badge(text, color) { return `<span class="badge ${color}">${esc(text)}</span>`; }
 const STATUS_COLORS = {
   LIVE:'bg-green-100 text-green-700', DIE:'bg-red-100 text-red-700', ERROR:'bg-amber-100 text-amber-700', NEW:'bg-slate-200 text-slate-700',
-  FREE:'bg-green-100 text-green-700', LIMITED:'bg-red-100 text-red-700', UNKNOWN:'bg-slate-200 text-slate-600',
+  FREE:'bg-green-100 text-green-700', LIMITED:'bg-red-100 text-red-700', FROZEN:'bg-red-600 text-white', UNKNOWN:'bg-slate-200 text-slate-600',
   PENDING:'bg-amber-100 text-amber-800', APPROVED:'bg-blue-100 text-blue-700', SENDING:'bg-indigo-100 text-indigo-700',
   SENT:'bg-green-100 text-green-700', REJECTED:'bg-slate-200 text-slate-600', FAILED:'bg-red-100 text-red-700', EXPIRED:'bg-slate-200 text-slate-500',
   SKIP:'bg-slate-200 text-slate-600', DRAFT_PENDING:'bg-amber-100 text-amber-800', AUTO_APPROVED:'bg-blue-100 text-blue-700',
@@ -848,7 +848,7 @@ function accMatches(a, f) {
   if (f === 'LIVE') return a.status === 'LIVE' && !isPaused(a.paused_until);
   if (f === 'DIE') return a.status === 'DIE' || a.status === 'ERROR';
   if (f === 'PAUSED') return isPaused(a.paused_until);
-  if (f === 'LIMITED') return a.spam_status === 'LIMITED';
+  if (f === 'LIMITED') return a.spam_status === 'LIMITED' || a.spam_status === 'FROZEN';
   if (f === 'NOPROXY') return !a.proxy_id;
   if (f === 'OFF') return !a.enabled;
   return true;
