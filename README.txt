@@ -308,6 +308,32 @@ Chọn NHIỀU nhóm 1 lúc:
      Tự động). Mẹo: lọc theo 1 tài khoản -> tick ô tiêu đề -> "Gán tài
      khoản" để chuyển cả loạt nhóm sang tài khoản khác.
 
+AUTO-JOIN NHÓM (tham gia hàng loạt, xoay vòng tài khoản)
+  Tab 👥 Nhóm -> mở khung "🚪 Auto-Join nhóm":
+  1. Dán danh sách nhóm, mỗi dòng 1 nhóm: https://t.me/tennhom,
+     @tennhom, link mời https://t.me/+abc... hoặc t.me/joinchat/...
+  2. Tick các tài khoản sẽ join (hoặc "Chọn tất cả").
+  3. Nghỉ tối thiểu / tối đa (giây): giữa 2 lượt join nghỉ ngẫu nhiên
+     trong khoảng này (thấp nhất 30 giây; khuyên dùng 60-120).
+  4. Cách chia:
+     - "Mọi tài khoản join mọi nhóm": Acc1 vào nhóm 1 -> nghỉ -> Acc2 vào
+       nhóm 1 -> nghỉ -> ... rồi sang nhóm 2 (luân phiên, không để 1 tài
+       khoản join liên tục).
+     - "Chia đều": mỗi nhóm chỉ 1 tài khoản join, chia lần lượt.
+  5. Tối đa join / tài khoản / ngày (mặc định 20, 0 = không giới hạn).
+  6. (Tuỳ chọn) "Tự động thêm nhóm đã join vào danh sách quản lý" + Tag.
+  7. Bấm ▶ Bắt đầu. Tiến độ + nhật ký hiện trực tiếp ngay trong khung;
+     có ⏸ Tạm dừng / ⏯ Tiếp tục / ⏹ Dừng.
+  Kết quả từng lượt:
+     Thành công / Đã tham gia sẵn (bỏ qua ngay, không chờ lâu) /
+     Đã gửi yêu cầu, chờ admin duyệt / Link lỗi (hết hạn, riêng tư,
+     không tồn tại) / Lỗi.
+  FloodWait (Telegram bắt chờ): tài khoản đó được tạm gác đúng số giây
+  Telegram yêu cầu (có cảnh báo), các tài khoản khác vẫn chạy tiếp, lượt
+  dở được làm lại sau. Tài khoản bị PeerFlood / đóng băng / phiên chết
+  thì bị bỏ khỏi hàng đợi. Join quá nhiều nhóm mỗi ngày rất dễ bị
+  Telegram giới hạn hoặc khoá tài khoản - nên để giới hạn thấp.
+
 
 ==================================================================
 BƯỚC 9. PHÂN TÍCH NHÓM - AI SOẠN CÂU TRẢ LỜI
@@ -546,6 +572,11 @@ KHI THẤY BÁO "SPAM" / "BỊ CHẶN" - LỖI DO TOOL HAY DO TELEGRAM?
     từ chối thật ở bước được đánh dấu ✗ (VD CHAT_WRITE_FORBIDDEN,
     USER_BANNED_IN_CHANNEL, SLOWMODE_WAIT, TOPIC_CLOSED, PEER_FLOOD).
   Cửa sổ kết quả của 🧪 Test gửi cũng hiện "Nguồn lỗi" + các bước này.
+  "Telegram không trả về tin vừa đăng" (NO_MESSAGE_RETURNED) = Telegram
+  nhận lệnh gửi nhưng tin không còn/không hiện: thường do bot chống spam
+  hoặc admin nhóm xoá ngay, hoặc tài khoản đang bị Telegram hạn chế. Mở
+  nhóm kiểm tra; nếu tin không có thì tài khoản/nội dung đang bị nhóm
+  chặn. Lượt này vẫn được tính là đã gửi để không gửi lặp liên tục.
   Tài khoản bị Telegram ĐÓNG BĂNG (FROZEN_METHOD_INVALID) hoặc KHOÁ
   (USER_DEACTIVATED_BAN): phần mềm dừng ngay tài khoản đó, mọi lịch gửi
   bỏ qua tài khoản này, nhãn @SpamBot hiện FROZEN (đỏ đậm) và gửi cảnh

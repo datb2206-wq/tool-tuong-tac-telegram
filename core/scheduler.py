@@ -21,8 +21,11 @@ from core.account_manager import AccountError, AccountManager
 from core.events import hub, log_activity
 from core.group_manager import GroupError, GroupManager
 from core.safety import CircuitBreaker, account_ready, group_ready
-from core.tg_send import (TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, SendTrace, describe_exc, rpc_code, send_text,
-                          topic_reply_to, trace_of, typing_pause, typing_seconds)
+import traceback
+
+from core.tg_send import (NO_MESSAGE_CODE, NO_MESSAGE_NOTE, TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, SendTrace,
+                          describe_exc, message_id, rpc_code, send_text, topic_reply_to, trace_of, typing_pause,
+                          typing_seconds)
 from database import TIME_FMT, Database, now_str, shift_str, today_str
 
 logger = logging.getLogger("crm.scheduler")
@@ -261,6 +264,8 @@ class Scheduler:
             await trace.run(f"3. đang nhập {seconds:.0f}s ({where})", typing_pause(client, entity, seconds, reply_to))
             sent = await trace.run(f"4. send_message → {where}", send_text(client, entity, text, reply_to=reply_to))
             trace.sent = True
+            if message_id(sent) is None:
+                trace.steps.append("⚠ Telegram không trả về tin vừa gửi (send_message → None)")
             return sent
 
     async def _tool_block(self, row: dict[str, Any], post: dict[str, Any], group_id: int, account_id: int | None,
@@ -321,6 +326,8 @@ class Scheduler:
         trace = SendTrace(f"TEST lịch {post_id} · acc {account_id} → nhóm {group_id}", text)
         try:
             sent = await self._deliver(account_id, group, text, topic_id, trace)
+        except asyncio.CancelledError:
+            raise
         except errors.RPCError as exc:
             await self._on_rpc_error(exc, post, group, account_id, text, topic_id)
             await self._set(row, now_str(), f"Test lỗi: {tg_error_text(exc, group, topic_id)}")
@@ -334,6 +341,27 @@ class Scheduler:
             return {**info, "ok": False, "source": "network" if net else "tool",
                     "error": "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại" if net else str(exc),
                     "raw": describe_exc(exc), "trace": trace.steps}
+        except Exception as exc:  # noqa: BLE001 — lỗi bất ngờ: trả nguyên traceback để chẩn đoán
+            tb = traceback.format_exc()
+            logger.error("Test gửi lịch %s → nhóm %s lỗi bất ngờ:\n%s", post_id, group_id, tb)
+            await log_activity(self.db, "SCHEDULED", level="ERROR", account_id=account_id, group_id=group_id,
+                               status="FAILED", detail=(f"Test lịch «{post['name']}»: lỗi bất ngờ {describe_exc(exc)}. "
+                                                        f"{trace_of(exc)}\n{tb[-1200:]}")[:2000])
+            return {**info, "ok": False, "source": "tool", "error": f"Lỗi bất ngờ: {type(exc).__name__}: {exc}",
+                    "raw": tb[-3000:], "trace": trace.steps}
+        mid = message_id(sent)
+        if mid is None:
+            # Vẫn ghi vào lịch sử để tính giới hạn/ngày (tin có thể đã lên nhóm rồi bị xoá).
+            await self.db.insert(
+                "INSERT INTO scheduled_sends(post_id, group_id, account_id, message_id, text, sent_at) VALUES (?,?,?,?,?,?)",
+                (post_id, group_id, account_id, None, text, now_str()))
+            await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
+                               status="UNCONFIRMED", reply_text=text,
+                               detail=(f"Test lịch «{post['name']}» → {topic_title}: {NO_MESSAGE_NOTE} | "
+                                       f"Các bước: {trace.text()}")[:1500])
+            await self._set(row, now_str(), "⚠️ Test: Telegram không trả về tin (có thể bị xoá/lọc ngay) → kiểm tra nhóm")
+            return {**info, "ok": False, "source": "telegram", "code": NO_MESSAGE_CODE, "error": NO_MESSAGE_NOTE,
+                    "raw": "client.send_message(...) trả về None", "trace": trace.steps}
         if not g_ok and (not group.get("can_send_messages") or group.get("paused_until")):
             # Gửi thử thành công → quyền gửi đã ổn, gỡ trạng thái chặn cũ của nhóm.
             await self.db.update_fields("groups", group_id, {"can_send_messages": 1, "paused_until": None,
@@ -342,12 +370,12 @@ class Scheduler:
             await hub.broadcast("group", {"id": group_id})
         await self.db.insert(
             "INSERT INTO scheduled_sends(post_id, group_id, account_id, message_id, text, sent_at) VALUES (?,?,?,?,?,?)",
-            (post_id, group_id, account_id, sent.id, text, now_str()))
+            (post_id, group_id, account_id, mid, text, now_str()))
         await log_activity(self.db, "SCHEDULED", account_id=account_id, group_id=group_id, status="TEST_SENT",
-                           reply_text=text, detail=(f"Test lịch «{post['name']}» → {topic_title} · message_id {sent.id} | "
+                           reply_text=text, detail=(f"Test lịch «{post['name']}» → {topic_title} · message_id {mid} | "
                                                     f"Các bước: {trace.text()}")[:1500])
         await self._set(row, now_str(), f"Test gửi OK lúc {datetime.now().strftime('%H:%M')} → {topic_title}", last_index=idx)
-        return {**info, "ok": True, "message_id": sent.id, "trace": trace.steps}
+        return {**info, "ok": True, "message_id": mid, "trace": trace.steps}
 
     async def _topic_title(self, group: dict[str, Any], topic_id: int | None) -> str:
         if not topic_reply_to(topic_id):
@@ -428,11 +456,19 @@ class Scheduler:
 
         await self.db.insert(
             "INSERT INTO scheduled_sends(post_id, group_id, account_id, message_id, text, sent_at) VALUES (?,?,?,?,?,?)",
-            (post["id"], group_id, account_id, sent.id, text, now_str()))
-        await log_activity(self.db, "SCHEDULED", account_id=account_id, group_id=group_id, status="SENT",
-                           reply_text=text, detail=(f"Lịch gửi «{post['name']}» → message_id {sent.id} | "
-                                                    f"Các bước: {trace.text()}")[:1500])
-        await self._set(row, now_str(), f"Đã gửi lúc {datetime.now().strftime('%H:%M')}", last_index=idx)
+            (post["id"], group_id, account_id, message_id(sent), text, now_str()))
+        if message_id(sent) is None:
+            # Không lặp lại ngay (tránh spam): coi như đã gửi lượt này nhưng cảnh báo rõ.
+            await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
+                               status="UNCONFIRMED", reply_text=text,
+                               detail=f"Lịch gửi «{post['name']}»: {NO_MESSAGE_NOTE} | Các bước: {trace.text()}"[:1500])
+            await self._set(row, now_str(), f"⚠️ {datetime.now().strftime('%H:%M')} Telegram không trả về tin "
+                                            "(có thể bị bot/admin xoá ngay hoặc TK bị hạn chế) → kiểm tra nhóm", last_index=idx)
+        else:
+            await log_activity(self.db, "SCHEDULED", account_id=account_id, group_id=group_id, status="SENT",
+                               reply_text=text, detail=(f"Lịch gửi «{post['name']}» → message_id {message_id(sent)} | "
+                                                        f"Các bước: {trace.text()}")[:1500])
+            await self._set(row, now_str(), f"Đã gửi lúc {datetime.now().strftime('%H:%M')}", last_index=idx)
         await hub.broadcast("group", {"id": group_id})
         await hub.broadcast("account", {"id": account_id})
         return "sent"

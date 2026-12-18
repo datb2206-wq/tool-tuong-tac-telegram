@@ -47,6 +47,17 @@ def rpc_code(exc: BaseException) -> str:
     return str(getattr(exc, "message", "") or name).upper()
 
 
+NO_MESSAGE_CODE = "NO_MESSAGE_RETURNED"
+NO_MESSAGE_NOTE = ("Telegram đã nhận lệnh gửi nhưng KHÔNG trả về tin vừa đăng (send_message trả về None): tin có thể "
+                   "đã bị bot chống spam / admin nhóm xoá ngay, hoặc bị Telegram lọc vì tài khoản đang bị hạn chế. "
+                   "Mở nhóm/chủ đề để kiểm tra tin có hiện không.")
+
+
+def message_id(sent: Any) -> int | None:
+    """id tin vừa gửi; None nếu Telethon không lấy được tin từ phản hồi của Telegram."""
+    return getattr(sent, "id", None) if sent is not None else None
+
+
 def describe_exc(exc: BaseException) -> str:
     """Nguyên văn lỗi + nguồn: Telegram API trả về (RPCError) hay lỗi phía tool/mạng."""
     if isinstance(exc, errors.RPCError):
@@ -146,8 +157,28 @@ async def typing_pause(client: TelegramClient, entity: Any, seconds: float, topi
 
 
 async def send_text(client: TelegramClient, entity: Any, text: str, *, reply_to: int | None = None) -> Any:
-    """Gửi văn bản thuần, tắt xem trước link (link, @bot không bung khung preview)."""
-    return await client.send_message(entity, text, reply_to=reply_to, link_preview=False, parse_mode=None)
+    """Gửi văn bản thuần, tắt xem trước link (link, @bot không bung khung preview).
+
+    Có thể trả về None: Telegram nhận lệnh nhưng phản hồi không chứa tin vừa gửi (xem NO_MESSAGE_NOTE).
+    """
+    logger.info("send_message REQUEST: text=%r | parse_mode=None | formatting_entities=None | link_preview=False | "
+                "reply_to=%s", text, reply_to)
+    sent = await client.send_message(entity, text, reply_to=reply_to, link_preview=False, parse_mode=None)
+    if message_id(sent) is None:
+        logger.warning("send_message RESPONSE: %r — %s", sent, NO_MESSAGE_NOTE)
+    else:
+        logger.info("send_message RESPONSE: message_id=%s | Telegram nhận diện: %s", message_id(sent), describe_entities(sent))
+    return sent
+
+
+def describe_entities(msg: Any) -> str:
+    """Telegram đã nhận diện những gì trong tin (hashtag, @mention, link...) — để đối chiếu với bản gửi tay."""
+    text = getattr(msg, "message", "") or ""
+    parts = []
+    for ent in getattr(msg, "entities", None) or []:
+        frag = text[ent.offset: ent.offset + ent.length]  # gần đúng với ký tự ngoài BMP (emoji)
+        parts.append(f"{type(ent).__name__.replace('MessageEntity', '')}({frag!r})")
+    return ", ".join(parts) or "(không có entity)"
 
 
 def topic_reply_to(topic_id: Any) -> int | None:

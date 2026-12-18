@@ -34,6 +34,7 @@ from core import license as lic
 from core.auth import COOKIE_NAME, create_token, hash_password, verify_password, verify_token
 from core.events import LOG_SELECT, hub, log_activity
 from core.group_manager import GroupError, GroupManager
+from core.join_queue import JoinQueue
 from core.safety import AdminNotifier, CircuitBreaker
 from core.maintenance import Maintenance
 from core.scheduler import Scheduler, split_templates
@@ -89,6 +90,7 @@ async def lifespan(app: FastAPI):
     state.breaker.on_account_dead = state.accounts.disconnect
     state.breaker.on_account_tripped = state.accounts.disconnect
     state.groups = GroupManager(db, state.accounts, state.breaker)
+    state.join_queue = JoinQueue(db, state.accounts, state.groups, state.breaker)
     state.ai = AIEngine(db)
     state.worker = Worker(db, state.accounts, state.groups, state.ai, state.breaker, state.notifier)
     state.scheduler = Scheduler(db, state.accounts, state.groups, state.breaker, state.worker.working_hours_ok)
@@ -110,6 +112,7 @@ async def lifespan(app: FastAPI):
     finally:
         watchdog.cancel()
         await asyncio.gather(watchdog, return_exceptions=True)
+        await state.join_queue.stop()
         await stop_engine()
         for task in list(_bg_tasks):
             task.cancel()
@@ -411,6 +414,17 @@ class GroupAddPayload(BaseModel):
     join: bool = False
     auto_mode: bool = False
     daily_limit: Optional[int] = None
+
+
+class JoinQueuePayload(BaseModel):
+    refs: str
+    account_ids: list[int]
+    min_delay: int = 60
+    max_delay: int = 120
+    mode: str = "all"            # all = mọi TK join mọi nhóm; split = mỗi nhóm 1 TK, chia lần lượt
+    per_account_daily: int = 20  # tối đa lượt join / tài khoản / ngày (0 = không giới hạn)
+    add_to_groups: bool = False
+    tag: Optional[str] = None
 
 
 class GroupBulkAddPayload(BaseModel):
@@ -824,6 +838,30 @@ async def add_group(p: GroupAddPayload) -> dict[str, Any]:
 async def account_dialogs(account_id: int) -> list[dict[str, Any]]:
     """Mọi nhóm tài khoản đang tham gia trên Telegram (để chọn thêm vào phần mềm)."""
     return await state.groups.list_account_dialogs(account_id)
+
+
+@app.get("/api/join-queue")
+async def join_queue_state() -> dict[str, Any]:
+    return state.join_queue.snapshot()
+
+
+@app.post("/api/join-queue/start")
+async def join_queue_start(p: JoinQueuePayload) -> dict[str, Any]:
+    refs = [r.strip() for r in p.refs.splitlines() if r.strip()]
+    return await state.join_queue.start(refs, p.account_ids, min_delay=p.min_delay, max_delay=p.max_delay,
+                                        mode=p.mode, per_account_daily=p.per_account_daily,
+                                        add_to_groups=p.add_to_groups, tag=p.tag)
+
+
+@app.post("/api/join-queue/{action}")
+async def join_queue_control(action: str) -> dict[str, Any]:
+    if action == "pause":
+        return await state.join_queue.pause()
+    if action == "resume":
+        return await state.join_queue.resume()
+    if action == "stop":
+        return await state.join_queue.stop()
+    raise ValueError("Thao tác không hợp lệ")
 
 
 @app.post("/api/groups/bulk")
@@ -1435,7 +1473,17 @@ async def test_schedule_send(post_id: int, payload: dict[str, Any]) -> dict[str,
         group_id = int(payload.get("group_id"))
     except (TypeError, ValueError):
         raise ValueError("Thiếu nhóm cần test")
-    result = await state.scheduler.test_send(post_id, group_id)
+    try:
+        result = await state.scheduler.test_send(post_id, group_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — trả nguyên traceback lên cửa sổ kết quả thay vì báo lỗi chung
+        import traceback
+        tb = traceback.format_exc()
+        logging.getLogger("crm.main").error("Test gửi lịch %s → nhóm %s lỗi: %s", post_id, group_id, tb)
+        await log_activity(db, "SCHEDULED", level="ERROR", group_id=group_id, status="FAILED",
+                           detail=f"Test gửi lịch #{post_id}: lỗi bất ngờ {type(exc).__name__}: {exc} | {tb[-1500:]}"[:2000])
+        result = {"ok": False, "source": "tool", "error": f"Lỗi bất ngờ: {type(exc).__name__}: {exc}", "raw": tb[-3000:]}
     await hub.broadcast("schedule", {"id": post_id})
     return result
 

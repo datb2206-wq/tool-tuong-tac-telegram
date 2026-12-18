@@ -522,7 +522,7 @@ class AccountManager:
                 while time.monotonic() < deadline:
                     await asyncio.sleep(2)
                     msgs = await client.get_messages(bot, limit=3)
-                    replies = [m for m in msgs if m.id > sent.id and not m.out and m.message]
+                    replies = [m for m in msgs if m.id > getattr(sent, "id", 0) and not m.out and m.message]
                     if replies:
                         reply_text = replies[0].message
                         break

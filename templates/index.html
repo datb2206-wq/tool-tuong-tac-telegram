@@ -248,6 +248,41 @@
       </div>
     </div>
   </div>
+  <details id="jqBox" class="bg-white rounded-lg shadow p-3 mb-3">
+    <summary class="cursor-pointer"><b>🚪 Auto-Join nhóm</b> <span class="text-xs text-slate-500">(xoay vòng tài khoản, nghỉ ngẫu nhiên giữa các lượt)</span>
+      <span id="jqBadge" class="ml-2"></span></summary>
+    <div class="grid lg:grid-cols-2 gap-3 mt-2">
+      <div>
+        <div class="text-xs text-slate-500">Danh sách nhóm — mỗi dòng 1 nhóm: <span data-no-i18n>https://t.me/username, @username, https://t.me/+abc..., t.me/joinchat/...</span></div>
+        <textarea id="jqRefs" class="inp w-full h-28 mt-1 font-mono"></textarea>
+        <div class="grid grid-cols-2 gap-2 mt-2 text-sm">
+          <label>Nghỉ tối thiểu (giây)<input id="jqMin" type="number" class="inp w-full" value="60" min="30"></label>
+          <label>Nghỉ tối đa (giây)<input id="jqMax" type="number" class="inp w-full" value="120" min="30"></label>
+          <label>Cách chia<select id="jqMode" class="inp w-full">
+            <option value="all">Mọi tài khoản join mọi nhóm</option>
+            <option value="split">Chia đều: mỗi nhóm 1 tài khoản</option></select></label>
+          <label>Tối đa join / tài khoản / ngày<input id="jqDaily" type="number" class="inp w-full" value="20" min="0"></label>
+          <label class="flex items-center gap-1 col-span-2"><input type="checkbox" id="jqAdd"> Tự động thêm nhóm đã join vào danh sách quản lý</label>
+          <input id="jqTag" class="inp col-span-2" placeholder="Tag cho nhóm được thêm (tuỳ chọn)" list="tagList">
+        </div>
+        <div class="text-[11px] text-slate-500 mt-1">Nghỉ tối thiểu 30 giây. Join quá nhanh / quá nhiều nhóm một ngày dễ bị Telegram FloodWait hoặc khoá tài khoản.</div>
+      </div>
+      <div>
+        <div class="flex items-center justify-between"><span class="text-xs text-slate-500">Tài khoản tham gia</span>
+          <label class="text-xs flex items-center gap-1"><input type="checkbox" id="jqAll" onchange="jqToggleAll(this.checked)"> Chọn tất cả</label></div>
+        <div id="jqAccs" class="border rounded p-2 h-28 overflow-auto text-sm mt-1"></div>
+        <div class="flex gap-2 mt-2 flex-wrap">
+          <button id="jqStart" class="btn btn-p" onclick="jqStart()">▶ Bắt đầu</button>
+          <button id="jqPause" class="btn btn-s" onclick="jqCtl('pause')">⏸ Tạm dừng</button>
+          <button id="jqResume" class="btn btn-s hidden" onclick="jqCtl('resume')">⏯ Tiếp tục</button>
+          <button id="jqStop" class="btn btn-r" onclick="jqCtl('stop')">⏹ Dừng</button>
+        </div>
+        <div id="jqProgress" class="text-sm mt-2"></div>
+        <div class="w-full bg-slate-200 rounded h-2 mt-1"><div id="jqBar" class="bg-indigo-600 h-2 rounded" style="width:0%"></div></div>
+      </div>
+    </div>
+    <div id="jqLog" class="mt-2 bg-slate-50 border rounded p-2 text-xs font-mono h-40 overflow-auto" data-no-i18n></div>
+  </details>
   <datalist id="tagList"><option value="Hỗ trợ kỹ thuật"><option value="Cộng đồng Ads"><option value="Nhóm khách hàng"><option value="Nội bộ"></datalist>
   <div class="flex gap-2 mb-2 items-center flex-wrap">
     <select id="gFilterTag" class="inp"><option value="">Tất cả tag</option></select>
@@ -622,6 +657,7 @@ function connectWS() {
 const debounced = {};
 function debounce(key, fn, ms=600) { clearTimeout(debounced[key]); debounced[key] = setTimeout(fn, ms); }
 function handleEvent(type, data) {
+  if (type === 'join_queue') { renderJoinQueue(data); return; }
   if (type === 'license' && data && !data.active) { showLicenseLock(data.reason); return; }
   if (type === 'log') {
     prependLog('#liveLogs', data, false, 50);
@@ -1071,7 +1107,55 @@ async function submitProfile() {
 }
 
 /* ---------------- groups ---------------- */
+/* ---------------- auto-join queue ---------------- */
+function jqToggleAll(on) { $$('#jqAccs input').forEach(x => { x.checked = on; }); }
+function jqRenderAccounts() {
+  const box = $('#jqAccs'); if (!box) return;
+  const sel = new Set($$('#jqAccs input:checked').map(x => +x.value));
+  box.innerHTML = ACCOUNTS.filter(a => a.enabled).map(a => `<label class="flex items-center gap-1"><input type="checkbox" value="${a.id}" ${sel.has(a.id) ? 'checked' : ''}>
+    <span data-no-i18n>${esc(accShort(a.id))}</span> <span class="text-[11px] ${a.status === 'LIVE' ? 'text-green-700' : 'text-red-600'}">${esc(a.status || '')}</span></label>`).join('')
+    || `<span class="text-slate-400">${T('Chưa có tài khoản')}</span>`;
+}
+function renderJoinQueue(q) {
+  if (!q || !$('#jqProgress')) return;
+  const running = q.status === 'running' || q.status === 'paused';
+  $('#jqStart').disabled = running; $('#jqStop').disabled = !running;
+  $('#jqPause').classList.toggle('hidden', q.status !== 'running'); $('#jqResume').classList.toggle('hidden', q.status !== 'paused');
+  const st = {idle: '', running: T('Đang chạy'), paused: T('Đang tạm dừng'), finished: T('Hoàn tất'), stopped: T('Đã dừng'), error: T('Lỗi')}[q.status] || q.status;
+  $('#jqBadge').innerHTML = st ? `<span class="badge ${q.status === 'running' ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-700'}">${esc(st)} ${q.total ? q.done + '/' + q.total : ''}</span>` : '';
+  const c = q.counts || {};
+  $('#jqProgress').innerHTML = q.total ? `<b>${T('Đã xử lý {0}/{1} lượt', q.done, q.total)}</b>
+    <span class="text-xs"> · ✅ ${c.JOINED || 0} · ↩ ${c.ALREADY || 0} · ⏳ ${c.REQUESTED || 0} · ⚠ ${(c.INVALID || 0) + (c.FAILED || 0)} · ⏭ ${c.SKIPPED || 0}</span>
+    ${q.current ? `<div class="text-xs text-indigo-700" data-no-i18n>${esc(q.current)}${q.next_at ? ' (→ ' + esc(q.next_at) + ')' : ''}</div>` : ''}` : '';
+  $('#jqBar').style.width = (q.total ? Math.round(q.done * 100 / q.total) : 0) + '%';
+  const lg = $('#jqLog'), atBottom = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 5;
+  lg.innerHTML = (q.log || []).map(l => `<div class="${l.level === 'INFO' ? '' : l.level === 'ERROR' ? 'text-red-700' : 'text-amber-700'}">[${esc(l.t)}] ${esc(l.text)}</div>`).join('');
+  if (atBottom) lg.scrollTop = lg.scrollHeight;
+}
+async function jqLoad() {
+  jqRenderAccounts();
+  const q = await act(() => api('GET', '/api/join-queue'));
+  if (q) { renderJoinQueue(q); if (q.status === 'running' || q.status === 'paused') $('#jqBox').open = true; }
+}
+async function jqStart() {
+  const ids = $$('#jqAccs input:checked').map(x => +x.value);
+  const refs = $('#jqRefs').value.trim();
+  if (!refs) return toast(T('Chưa nhập nhóm nào'), 'warn');
+  if (!ids.length) return toast(T('Chưa chọn tài khoản nào'), 'warn');
+  const n = refs.split(/\r?\n/).filter(x => x.trim()).length;
+  if (!confirm(T('Bắt đầu Auto-Join {0} nhóm với {1} tài khoản?', n, ids.length))) return;
+  const q = await act(() => api('POST', '/api/join-queue/start', {refs, account_ids: ids, mode: $('#jqMode').value,
+    min_delay: +$('#jqMin').value || 60, max_delay: +$('#jqMax').value || 120, per_account_daily: +$('#jqDaily').value || 0,
+    add_to_groups: $('#jqAdd').checked, tag: $('#jqTag').value || null}), 'Đã bắt đầu Auto-Join');
+  if (q) renderJoinQueue(q);
+}
+async function jqCtl(action) {
+  if (action === 'stop' && !confirm(T('Dừng hàng đợi Auto-Join?'))) return;
+  const q = await act(() => api('POST', '/api/join-queue/' + action));
+  if (q) renderJoinQueue(q);
+}
 async function loadGroups() {
+  jqLoad();
   if (!ACCOUNTS.length) { const accs = await act(() => api('GET', '/api/accounts')); if (accs) { ACCOUNTS = accs; fillAccountSelects(); } }
   const rows = await act(() => api('GET', '/api/groups'));
   if (!rows) return;

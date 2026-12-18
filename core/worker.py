@@ -13,8 +13,8 @@ from telethon import errors, types, utils
 
 from core.account_manager import AccountError, AccountManager
 from core.ai_engine import AIDecision, AIEngine, AIError, AIQuotaError, ChatMessage, ReplyAction, parse_emojis
-from core.tg_send import (TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, SendTrace, describe_exc, rpc_code, send_text,
-                          topic_reply_to, trace_of, typing_pause, typing_seconds)
+from core.tg_send import (NO_MESSAGE_NOTE, TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, SendTrace, describe_exc,
+                          message_id, rpc_code, send_text, topic_reply_to, trace_of, typing_pause, typing_seconds)
 from core.events import hub, log_activity
 from core.group_manager import GroupError, GroupManager, links_allowed_by_rights  # noqa: F401 (re-export)
 from core.safety import AdminNotifier, CircuitBreaker, account_ready, group_ready, is_paused
@@ -839,13 +839,16 @@ class Worker:
             return "FAILED"
 
         await self.db.update_fields("draft_replies", draft_id, {
-            "status": "SENT", "sent_at": now_str(), "sent_message_id": sent.id, "error": None,
+            "status": "SENT", "sent_at": now_str(), "sent_message_id": message_id(sent),
+            "error": None if message_id(sent) is not None else "⚠️ " + NO_MESSAGE_NOTE[:480],
         })
         await log_activity(
-            self.db, "SEND", account_id=account_id, group_id=group_id, status="SENT",
+            self.db, "SEND", level="INFO" if message_id(sent) is not None else "WARNING", account_id=account_id,
+            group_id=group_id, status="SENT" if message_id(sent) is not None else "UNCONFIRMED",
             topic=draft["topic_summary"], original_message=draft.get("target_message_text"),
             reply_text=draft["reply_text"],
-            detail=f"Đã gửi bản nháp #{draft_id} ({draft['action']}) → message_id {sent.id} | Các bước: {trace.text()}"[:1500],
+            detail=(f"Đã gửi bản nháp #{draft_id} ({draft['action']}) → message_id {message_id(sent)} | Các bước: {trace.text()}"
+                    + ("" if message_id(sent) is not None else f" | {NO_MESSAGE_NOTE}"))[:1500],
         )
         await self._broadcast_draft(draft_id)
         await hub.broadcast("group", {"id": group_id})
