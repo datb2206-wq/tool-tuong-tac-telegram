@@ -21,8 +21,8 @@ from core.account_manager import AccountError, AccountManager
 from core.events import hub, log_activity
 from core.group_manager import GroupError, GroupManager
 from core.safety import CircuitBreaker, account_ready, group_ready
-from core.tg_send import (TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, rpc_code, send_text, topic_reply_to,
-                          typing_pause, typing_seconds)
+from core.tg_send import (TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, SendTrace, describe_exc, rpc_code, send_text,
+                          topic_reply_to, trace_of, typing_pause, typing_seconds)
 from database import TIME_FMT, Database, now_str, shift_str, today_str
 
 logger = logging.getLogger("crm.scheduler")
@@ -178,6 +178,9 @@ class Scheduler:
             raise
         except Exception as exc:  # noqa: BLE001
             logger.exception("Lỗi lịch gửi %s/%s", row["post_id"], row["group_id"])
+            await log_activity(self.db, "SCHEDULED", level="ERROR", group_id=row["group_id"], status="FAILED",
+                               detail=(f"Lịch «{post['name']}»: lỗi không mong muốn — {describe_exc(exc)}. "
+                                       f"{trace_of(exc)}")[:1500])
             await self._set(row, now, f"Lỗi: {exc!r}"[:200])
             outcome = "skip"
         if outcome in ("sent", "skip"):
@@ -237,16 +240,33 @@ class Scheduler:
                 logger.info("AI viết lại lỗi, dùng mẫu gốc: %s", exc)
         return idx, text
 
-    async def _deliver(self, account_id: int, group: dict[str, Any], text: str, topic_id: int | None) -> Any:
-        """Lấy entity nhóm → "đang nhập..." (đúng chủ đề) 3–8 giây theo độ dài → gửi văn bản thuần."""
+    async def _deliver(self, account_id: int, group: dict[str, Any], text: str, topic_id: int | None,
+                       trace: SendTrace | None = None) -> Any:
+        """Lấy peer nhóm (cache) → "đang nhập..." (đúng chủ đề) 3–8 giây theo độ dài → gửi văn bản thuần.
+
+        KHÔNG có bước lọc nội dung, không hỏi @SpamBot, không resolve username / tải chủ đề trước khi gửi.
+        Mỗi bước được ghi vào `trace` (console + log) kèm nguyên văn lỗi Telethon nếu có.
+        """
+        trace = trace or SendTrace(f"acc {account_id} → nhóm {group.get('id')}", text)
+        reply_to = topic_reply_to(topic_id)
         async with self.accounts.lock(account_id):
-            client = await self.accounts.get_client(account_id, retry=True)
-            entity = await self.groups.resolve_entity(client, group)
-            reply_to = topic_reply_to(topic_id)
+            client = await trace.run("1. kết nối tài khoản", self.accounts.get_client(account_id, retry=True))
+            entity = await trace.run("2. lấy peer nhóm từ cache session", self.groups.send_peer(client, group))
             seconds = typing_seconds(text, await self.db.get_float("TYPING_MIN_SECONDS", 3),
                                      await self.db.get_float("TYPING_MAX_SECONDS", 8))
-            await typing_pause(client, entity, seconds, reply_to)
-            return await send_text(client, entity, text, reply_to=reply_to)
+            where = f"chủ đề #{reply_to}" if reply_to else "General/nhóm thường"
+            await trace.run(f"3. đang nhập {seconds:.0f}s ({where})", typing_pause(client, entity, seconds, reply_to))
+            sent = await trace.run(f"4. send_message → {where}", send_text(client, entity, text, reply_to=reply_to))
+            trace.sent = True
+            return sent
+
+    async def _tool_block(self, row: dict[str, Any], post: dict[str, Any], group_id: int, account_id: int | None,
+                          why: str) -> None:
+        """Tool tự KHÔNG gửi (tài khoản/nhóm đang bị tạm dừng, tắt, mất quyền...) → ghi rõ là chặn phía tool."""
+        msg = f"TOOL TỰ CHẶN — CHƯA gửi gì lên Telegram: {why}"
+        await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
+                           status="BLOCKED_BY_TOOL", detail=f"Lịch «{post['name']}»: {msg}"[:1000])
+        await self._set(row, now_str(), f"Bỏ qua (tool chặn, chưa gửi): {why}")
 
     async def _on_rpc_error(self, exc: errors.RPCError, post: dict[str, Any], group: dict[str, Any],
                             account_id: int, text: str, topic_id: int | None) -> None:
@@ -260,7 +280,8 @@ class Scheduler:
                                              context=f"Lịch gửi «{post['name']}»")
         await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=int(group["id"]),
                            status="FAILED", reply_text=text,
-                           detail=f"Lịch «{post['name']}»: {kind} — {tg_error_text(exc, group, topic_id)} | {exc}"[:500])
+                           detail=(f"Lịch «{post['name']}»: {kind} — {tg_error_text(exc, group, topic_id)} | "
+                                   f"Lỗi gốc: {describe_exc(exc)}. {trace_of(exc)}")[:1500])
 
     async def test_send(self, post_id: int, group_id: int) -> dict[str, Any]:
         """Nút "Test gửi 1 tin": gửi NGAY 1 tin của lịch vào 1 nhóm/chủ đề, trả về chi tiết lỗi Telethon nếu có.
@@ -275,34 +296,55 @@ class Scheduler:
             return {"ok": False, "error": "Lịch chưa có mẫu tin hoặc nhóm đã bị xoá"}
         sender_id = post.get("account_id") or group.get("account_id")
         account = await self.db.get_account(sender_id) if sender_id else None
+        if not account:
+            return {"ok": False, "source": "tool", "error": "Nhóm chưa gán tài khoản phụ trách"}
+        if not account.get("enabled") or account.get("status") not in ("LIVE", "PAUSED"):
+            ok, why = account_ready(account)
+            return {"ok": False, "source": "tool", "error": f"Tool chặn, chưa gửi: {why}"}
+        # Test là thao tác tay để kiểm tra → vẫn gửi thử dù tool đang tạm dừng tài khoản/nhóm, nhưng báo rõ.
+        notes: list[str] = []
         ok, why = account_ready(account)
         if not ok:
-            return {"ok": False, "error": why if account else "Nhóm chưa gán tài khoản phụ trách"}
+            notes.append(f"Tài khoản đang bị TOOL tạm dừng ({why}) — lịch tự động sẽ bỏ qua tài khoản này")
+        g_ok, g_why = group_ready(group)
+        if not g_ok:
+            notes.append(f"Nhóm đang bị TOOL chặn ({g_why}) — lịch tự động sẽ bỏ qua nhóm này")
         topic_id = self.target_topic(row, group)
         topic_title = await self._topic_title(group, topic_id)
         idx, text = await self._compose(post, templates, row.get("last_index"))
         account_id = int(account["id"])
         info = {"account_id": account_id, "group": group.get("title") or group.get("chat_ref"),
-                "topic_id": topic_id, "topic": topic_title, "text": text}
+                "topic_id": topic_id, "topic": topic_title, "text": text, "notes": notes}
+        trace = SendTrace(f"TEST lịch {post_id} · acc {account_id} → nhóm {group_id}", text)
         try:
-            sent = await self._deliver(account_id, group, text, topic_id)
+            sent = await self._deliver(account_id, group, text, topic_id, trace)
         except errors.RPCError as exc:
             await self._on_rpc_error(exc, post, group, account_id, text, topic_id)
             await self._set(row, now_str(), f"Test lỗi: {tg_error_text(exc, group, topic_id)}")
-            return {**info, "ok": False, "code": rpc_code(exc), "error": tg_error_text(exc, group, topic_id),
-                    "raw": f"{type(exc).__name__}: {exc}"}
-        except (AccountError, GroupError) as exc:
-            return {**info, "ok": False, "error": str(exc), "raw": f"{type(exc).__name__}: {exc}"}
-        except NETWORK_ERRORS as exc:
-            return {**info, "ok": False, "error": "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại",
-                    "raw": f"{type(exc).__name__}: {exc}"}
+            return {**info, "ok": False, "source": "telegram", "code": rpc_code(exc),
+                    "error": tg_error_text(exc, group, topic_id), "raw": describe_exc(exc), "trace": trace.steps}
+        except (AccountError, GroupError, *NETWORK_ERRORS) as exc:
+            net = isinstance(exc, NETWORK_ERRORS)
+            await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
+                               status="FAILED",
+                               detail=f"Test lịch «{post['name']}»: {describe_exc(exc)}. {trace_of(exc)}"[:1500])
+            return {**info, "ok": False, "source": "network" if net else "tool",
+                    "error": "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại" if net else str(exc),
+                    "raw": describe_exc(exc), "trace": trace.steps}
+        if not g_ok and (not group.get("can_send_messages") or group.get("paused_until")):
+            # Gửi thử thành công → quyền gửi đã ổn, gỡ trạng thái chặn cũ của nhóm.
+            await self.db.update_fields("groups", group_id, {"can_send_messages": 1, "paused_until": None,
+                                                              "pause_reason": None, "permission_note": None})
+            notes.append("Đã gỡ trạng thái chặn cũ của nhóm vì gửi thử thành công")
+            await hub.broadcast("group", {"id": group_id})
         await self.db.insert(
             "INSERT INTO scheduled_sends(post_id, group_id, account_id, message_id, text, sent_at) VALUES (?,?,?,?,?,?)",
             (post_id, group_id, account_id, sent.id, text, now_str()))
         await log_activity(self.db, "SCHEDULED", account_id=account_id, group_id=group_id, status="TEST_SENT",
-                           reply_text=text, detail=f"Test lịch «{post['name']}» → {topic_title} · message_id {sent.id}")
+                           reply_text=text, detail=(f"Test lịch «{post['name']}» → {topic_title} · message_id {sent.id} | "
+                                                    f"Các bước: {trace.text()}")[:1500])
         await self._set(row, now_str(), f"Test gửi OK lúc {datetime.now().strftime('%H:%M')} → {topic_title}", last_index=idx)
-        return {**info, "ok": True, "message_id": sent.id}
+        return {**info, "ok": True, "message_id": sent.id, "trace": trace.steps}
 
     async def _topic_title(self, group: dict[str, Any], topic_id: int | None) -> str:
         if not topic_reply_to(topic_id):
@@ -318,14 +360,15 @@ class Scheduler:
         group = await self.db.get_group(row["group_id"])
         ok, why = group_ready(group)
         if not ok:
-            await self._set(row, now_str(), f"Bỏ qua: {why}")
+            await self._tool_block(row, post, int(row["group_id"]), None, why)
             return "skip"
         # Lịch chọn tài khoản riêng → gửi bằng đúng tài khoản đó; ngược lại dùng tài khoản phụ trách của nhóm.
         sender_id = post.get("account_id") or group.get("account_id")
         account = await self.db.get_account(sender_id) if sender_id else None
         ok, why = account_ready(account)
         if not ok:
-            await self._set(row, now_str(), "Bỏ qua: " + (why if account else "Nhóm chưa gán tài khoản phụ trách"))
+            await self._tool_block(row, post, int(group["id"]), sender_id,
+                                   (f"tài khoản không sẵn sàng — {why}" if account else "Nhóm chưa gán tài khoản phụ trách"))
             return "skip"
         if post["respect_hours"] and not await self.working_hours_ok():
             await self._set(row, now_str(), "Ngoài giờ hoạt động: chờ tới khung giờ")
@@ -360,19 +403,23 @@ class Scheduler:
         topic_id = self.target_topic(row, group)
 
         account_id, group_id = int(account["id"]), int(group["id"])
+        trace = SendTrace(f"lịch {post['id']} · acc {account_id} → nhóm {group_id}", text)
         try:
-            sent = await self._deliver(account_id, group, text, topic_id)
+            sent = await self._deliver(account_id, group, text, topic_id, trace)
         except errors.RPCError as exc:
             await self._on_rpc_error(exc, post, group, account_id, text, topic_id)
             await self._set(row, now_str(), f"Lỗi Telegram {tg_error_text(exc, group, topic_id)} (bỏ qua vòng này)")
             return "skip"
         except (AccountError, GroupError) as exc:
+            await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
+                               status="FAILED", detail=f"Lịch «{post['name']}»: {describe_exc(exc)}. {trace_of(exc)}"[:1500])
             await self._set(row, now_str(), f"Bỏ qua: {exc}")
             return "skip"
         except NETWORK_ERRORS as exc:
             # Không chắc tin đã tới hay chưa → đẩy lùi cả chu kỳ để tránh gửi trùng liên tục.
             await log_activity(self.db, "SCHEDULED", level="WARNING", account_id=account_id, group_id=group_id,
-                               status="FAILED", detail=f"Lịch «{post['name']}»: mất kết nối ({type(exc).__name__})")
+                               status="FAILED", detail=(f"Lịch «{post['name']}»: mất kết nối — {describe_exc(exc)}. "
+                                                        f"{trace_of(exc)}")[:1500])
             await self._set(row, now_str(), "Mất kết nối khi gửi: bỏ qua vòng này")
             return "skip"
 
@@ -380,7 +427,8 @@ class Scheduler:
             "INSERT INTO scheduled_sends(post_id, group_id, account_id, message_id, text, sent_at) VALUES (?,?,?,?,?,?)",
             (post["id"], group_id, account_id, sent.id, text, now_str()))
         await log_activity(self.db, "SCHEDULED", account_id=account_id, group_id=group_id, status="SENT",
-                           reply_text=text, detail=f"Lịch gửi «{post['name']}» → message_id {sent.id}")
+                           reply_text=text, detail=(f"Lịch gửi «{post['name']}» → message_id {sent.id} | "
+                                                    f"Các bước: {trace.text()}")[:1500])
         await self._set(row, now_str(), f"Đã gửi lúc {datetime.now().strftime('%H:%M')}", last_index=idx)
         await hub.broadcast("group", {"id": group_id})
         await hub.broadcast("account", {"id": account_id})

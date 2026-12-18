@@ -13,8 +13,8 @@ from telethon import errors, types, utils
 
 from core.account_manager import AccountError, AccountManager
 from core.ai_engine import AIDecision, AIEngine, AIError, AIQuotaError, ChatMessage, ReplyAction, parse_emojis
-from core.tg_send import (TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, rpc_code, send_text, topic_reply_to,
-                          typing_pause, typing_seconds)
+from core.tg_send import (TOPIC_CLOSED_CODES, TOPIC_GONE_CODES, SendTrace, describe_exc, rpc_code, send_text,
+                          topic_reply_to, trace_of, typing_pause, typing_seconds)
 from core.events import hub, log_activity
 from core.group_manager import GroupError, GroupManager, links_allowed_by_rights  # noqa: F401 (re-export)
 from core.safety import AdminNotifier, CircuitBreaker, account_ready, group_ready, is_paused
@@ -782,21 +782,26 @@ class Worker:
 
         account_id = int(account["id"])
         group_id = int(group["id"])
+        trace = SendTrace(f"bản nháp #{draft_id} · acc {account_id} → nhóm {group_id}", draft["reply_text"])
         try:
             async with self.accounts.lock(account_id):
-                client = await self.accounts.get_client(account_id, retry=True)
-                entity = await self.groups.resolve_entity(client, group)
+                client = await trace.run("1. kết nối tài khoản", self.accounts.get_client(account_id, retry=True))
+                entity = await trace.run("2. lấy peer nhóm từ cache session", self.groups.send_peer(client, group))
                 topic_id = topic_reply_to(group.get("topic_id"))
                 seconds = typing_seconds(draft["reply_text"], await self.db.get_float("TYPING_MIN_SECONDS", 3),
                                          await self.db.get_float("TYPING_MAX_SECONDS", 8))
-                await typing_pause(client, entity, seconds, topic_id)  # "đang nhập..." đúng chủ đề
+                where = f"chủ đề #{topic_id}" if topic_id else "General/nhóm thường"
+                await trace.run(f"3. đang nhập {seconds:.0f}s ({where})",
+                                typing_pause(client, entity, seconds, topic_id))  # "đang nhập..." đúng chủ đề
                 reply_to = draft["target_message_id"] if draft["action"] == "QUOTE_REPLY" else topic_id
                 try:
-                    sent = await send_text(client, entity, draft["reply_text"], reply_to=reply_to)
+                    sent = await trace.run(f"4. send_message → {where}" + (" (trả lời tin)" if reply_to != topic_id else ""),
+                                           send_text(client, entity, draft["reply_text"], reply_to=reply_to))
                 except errors.RPCError as exc:
                     if reply_to and reply_to != topic_id and ("REPLY" in str(exc).upper() or "MSG_ID_INVALID" in str(exc).upper()):
                         # Tin gốc đã bị xoá → gửi thường (vẫn trong đúng chủ đề nếu có).
-                        sent = await send_text(client, entity, draft["reply_text"], reply_to=topic_id)
+                        sent = await trace.run(f"4b. send_message → {where} (tin gốc đã xoá, gửi thường)",
+                                               send_text(client, entity, draft["reply_text"], reply_to=topic_id))
                     else:
                         raise
                 # Đánh dấu tin gốc của khách là đã được CSKH xử lý bằng một reaction.
@@ -807,7 +812,8 @@ class Worker:
             if code in TOPIC_CLOSED_CODES | TOPIC_GONE_CODES:
                 # Chủ đề bị khoá / xoá: ghi nhận để giao diện cảnh báo 🔒, không phạt tài khoản.
                 await self.groups.mark_topic(group_id, group.get("topic_id"), code)
-                await self._fail(draft, f"{code}: chủ đề đang khoá hoặc đã bị xoá → chọn chủ đề khác (nút 📌 ở tab Nhóm)")
+                await self._fail(draft, f"{code}: chủ đề đang khoá hoặc đã bị xoá → chọn chủ đề khác (nút 📌 ở tab Nhóm). "
+                                        f"{trace_of(exc)}")
                 return "FAILED"
             kind = await self.breaker.handle(exc, account_id=account_id, group_id=group_id,
                                              context=f"Gửi bản nháp #{draft_id}")
@@ -816,19 +822,20 @@ class Worker:
                                             {"status": "APPROVED", "error": f"{kind}: sẽ thử lại sau"})
                 await self._broadcast_draft(draft_id)
                 return "RETRY"
-            await self._fail(draft, f"{type(exc).__name__}: {exc}", level="ERROR")
+            await self._fail(draft, f"{describe_exc(exc)}. {trace_of(exc)}", level="ERROR")
             return "FAILED"
         except (AccountError, GroupError) as exc:
-            await self._fail(draft, str(exc))
+            await self._fail(draft, f"{exc} | {describe_exc(exc)}. {trace_of(exc)}")
             return "FAILED"
         except NETWORK_ERRORS as exc:
             # Không chắc tin đã tới Telegram hay chưa → không tự gửi lại để tránh trùng.
             await self._network_lost(account_id, group_id, f"Gửi bản nháp #{draft_id}", exc)
-            await self._fail(draft, f"Mất kết nối khi gửi ({type(exc).__name__}). Kiểm tra nhóm trước khi gửi lại.")
+            await self._fail(draft, f"Mất kết nối khi gửi ({describe_exc(exc)}). Kiểm tra nhóm trước khi gửi lại. "
+                                    f"{trace_of(exc)}")
             return "FAILED"
         except Exception as exc:  # noqa: BLE001
             logger.exception("Lỗi gửi bản nháp %s", draft_id)
-            await self._fail(draft, f"Lỗi không mong muốn: {exc!r}", level="ERROR")
+            await self._fail(draft, f"Lỗi không mong muốn: {describe_exc(exc)}. {trace_of(exc)}", level="ERROR")
             return "FAILED"
 
         await self.db.update_fields("draft_replies", draft_id, {
@@ -838,7 +845,7 @@ class Worker:
             self.db, "SEND", account_id=account_id, group_id=group_id, status="SENT",
             topic=draft["topic_summary"], original_message=draft.get("target_message_text"),
             reply_text=draft["reply_text"],
-            detail=f"Đã gửi bản nháp #{draft_id} ({draft['action']}) → message_id {sent.id}",
+            detail=f"Đã gửi bản nháp #{draft_id} ({draft['action']}) → message_id {sent.id} | Các bước: {trace.text()}"[:1500],
         )
         await self._broadcast_draft(draft_id)
         await hub.broadcast("group", {"id": group_id})

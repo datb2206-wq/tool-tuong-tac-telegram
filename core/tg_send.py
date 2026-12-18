@@ -7,19 +7,109 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
-from typing import Any
+import re
+import time
+from typing import Any, Awaitable
 
 from telethon import TelegramClient, errors, functions, types
+
+logger = logging.getLogger("crm.send")
 
 # Lỗi Telegram cho biết chủ đề không đăng được (đóng / bị xoá / sai id).
 TOPIC_CLOSED_CODES = {"TOPIC_CLOSED"}
 TOPIC_GONE_CODES = {"TOPIC_DELETED", "TOPIC_ID_INVALID"}
 
 
+try:  # lớp lỗi Telethon → mã gốc Telegram (VD ChatWriteForbiddenError → CHAT_WRITE_FORBIDDEN)
+    from telethon.errors.rpcerrorlist import rpc_errors_dict as _RPC_DICT
+    _CLS_CODE = {cls: code for code, cls in _RPC_DICT.items()}
+except Exception:  # noqa: BLE001
+    _CLS_CODE = {}
+
+
 def rpc_code(exc: BaseException) -> str:
-    """Mã lỗi Telegram dạng TOPIC_CLOSED, CHAT_WRITE_FORBIDDEN..."""
-    return str(getattr(exc, "message", "") or type(exc).__name__).upper()
+    """Mã lỗi Telegram dạng TOPIC_CLOSED, CHAT_WRITE_FORBIDDEN...
+
+    Lưu ý: lỗi Telethon có lớp riêng chỉ giữ `message` chung của lớp cha (FORBIDDEN, BAD_REQUEST...),
+    nên phải tra ngược từ lớp ra mã gốc; lỗi dạng FLOOD_WAIT_X / SLOWMODE_WAIT_X lấy từ tên lớp.
+    """
+    cls = type(exc)
+    if cls in _CLS_CODE:
+        return _CLS_CODE[cls]
+    name = cls.__name__
+    if isinstance(exc, errors.RPCError) and name.endswith("Error") and name not in (
+            "RPCError", "BadRequestError", "ForbiddenError", "UnauthorizedError", "FloodError",
+            "NotFoundError", "AuthKeyError", "ServerError", "TimedOutError", "InvalidDCError"):
+        code = re.sub(r"(?<!^)(?=[A-Z])", "_", name[:-5]).upper()  # FloodWaitError → FLOOD_WAIT
+        return {"SLOW_MODE_WAIT": "SLOWMODE_WAIT"}.get(code, code)
+    return str(getattr(exc, "message", "") or name).upper()
+
+
+def describe_exc(exc: BaseException) -> str:
+    """Nguyên văn lỗi + nguồn: Telegram API trả về (RPCError) hay lỗi phía tool/mạng."""
+    if isinstance(exc, errors.RPCError):
+        return f"{type(exc).__name__} [{rpc_code(exc)}] — Telegram API trả về: {exc}"
+    return f"{type(exc).__name__} — lỗi phía tool/kết nối (chưa tới Telegram hoặc không rõ): {exc}"
+
+
+def text_features(text: str) -> str:
+    """Tóm tắt nội dung để log (tool KHÔNG lọc/chặn theo từ khoá, hashtag hay @mention)."""
+    tags = re.findall(r"#\w+", text or "")
+    mentions = re.findall(r"@\w{3,}", text or "")
+    links = re.findall(r"(?:https?://|t\.me/)\S+", text or "", re.I)
+    return (f"{len(text or '')} ký tự, #hashtag={tags or 0}, @mention={mentions or 0}, link={len(links)}, "
+            "gửi văn bản thuần (parse_mode=None, link_preview=False)")
+
+
+class SendTrace:
+    """Ghi lại TỪNG BƯỚC của 1 lần gửi (console + gắn vào exception) để biết lỗi xảy ra ở đâu.
+
+    Khi một bước lỗi, exception được gắn thêm `send_trace` (chuỗi các bước) và `send_step` (bước lỗi).
+    `sent` = True chỉ khi send_message đã thành công.
+    """
+
+    def __init__(self, label: str, text: str = "") -> None:
+        self.label = label
+        self.steps: list[str] = []
+        self.sent = False
+        logger.info("[%s] BẮT ĐẦU gửi: %s", label, text_features(text))
+
+    async def run(self, step: str, aw: Awaitable[Any]) -> Any:
+        t0 = time.monotonic()
+        try:
+            result = await aw
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:  # noqa: BLE001 — ghi lại rồi ném tiếp nguyên trạng
+            took = time.monotonic() - t0
+            self.steps.append(f"{step} ✗ ({took:.1f}s) {describe_exc(exc)}")
+            logger.warning("[%s] Bước «%s» LỖI sau %.1fs: %s", self.label, step, took, describe_exc(exc))
+            try:
+                exc.send_trace = self.text()  # type: ignore[attr-defined]
+                exc.send_step = step  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+        took = time.monotonic() - t0
+        self.steps.append(f"{step} ✓ ({took:.1f}s)")
+        logger.info("[%s] Bước «%s» OK (%.1fs)", self.label, step, took)
+        return result
+
+    def text(self) -> str:
+        return " → ".join(self.steps) or "(chưa chạy bước nào)"
+
+
+def trace_of(exc: BaseException) -> str:
+    """Chuỗi các bước đã chạy trước khi lỗi (nếu có) + kết luận tin đã lên Telegram hay chưa."""
+    trace = getattr(exc, "send_trace", "")
+    step = getattr(exc, "send_step", "")
+    if not trace:
+        return ""
+    verdict = ("tin CHƯA được đăng (Telegram từ chối lệnh gửi)" if "send_message" in step
+               else "tin CHƯA được gửi (lỗi trước bước send_message)")
+    return f"Các bước: {trace} ⇒ {verdict}"
 
 
 def typing_seconds(text: str, t_min: float, t_max: float) -> float:

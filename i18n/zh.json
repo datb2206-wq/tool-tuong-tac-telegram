@@ -820,5 +820,10 @@
  "Chủ đề không có trong danh sách — bấm «Tải lại chủ đề» rồi chọn lại": "话题不在列表中——点击「重新加载话题」后再选",
  "Không tìm thấy lịch hoặc nhóm trong lịch": "找不到该计划或计划中的群组",
  "Lịch chưa có mẫu tin hoặc nhóm đã bị xoá": "计划没有模板或群组已被删除",
- "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "发送时连接中断——重试前请检查群组"
+ "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "发送时连接中断——重试前请检查群组",
+ "Nguồn lỗi: Telegram API trả về (tool đã gọi gửi, Telegram từ chối)": "错误来源：Telegram API 返回（工具已发送请求，Telegram 拒绝）",
+ "Nguồn lỗi: mất kết nối mạng": "错误来源：网络连接中断",
+ "Nguồn lỗi: tool tự chặn — CHƯA gửi gì lên Telegram": "错误来源：工具自行拦截 — 未向 Telegram 发送任何内容",
+ "Các bước đã chạy": "已执行的步骤",
+ "Tool chặn, chưa gửi: {0}": "工具已拦截，未发送：{0}"
 }

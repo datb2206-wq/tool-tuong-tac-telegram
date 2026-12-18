@@ -820,5 +820,10 @@
  "Chủ đề không có trong danh sách — bấm «Tải lại chủ đề» rồi chọn lại": "Topik tidak ada di daftar — klik «Muat ulang topik» lalu pilih lagi",
  "Không tìm thấy lịch hoặc nhóm trong lịch": "Jadwal atau grup dalam jadwal tidak ditemukan",
  "Lịch chưa có mẫu tin hoặc nhóm đã bị xoá": "Jadwal belum punya template atau grup sudah dihapus",
- "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "Koneksi terputus saat mengirim — cek grup sebelum mencoba lagi"
+ "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "Koneksi terputus saat mengirim — cek grup sebelum mencoba lagi",
+ "Nguồn lỗi: Telegram API trả về (tool đã gọi gửi, Telegram từ chối)": "Sumber error: API Telegram (tool sudah mengirim, Telegram menolak)",
+ "Nguồn lỗi: mất kết nối mạng": "Sumber error: koneksi jaringan terputus",
+ "Nguồn lỗi: tool tự chặn — CHƯA gửi gì lên Telegram": "Sumber error: diblokir oleh tool — BELUM ada yang dikirim ke Telegram",
+ "Các bước đã chạy": "Langkah yang dijalankan",
+ "Tool chặn, chưa gửi: {0}": "Diblokir tool, belum dikirim: {0}"
 }

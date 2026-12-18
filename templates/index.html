@@ -1671,6 +1671,9 @@ async function testScheduleSend(pid, gid, btn) {
       ${r.topic ? `<div><b>${T('Chủ đề')}:</b> <span data-no-i18n>${esc(r.topic)}</span>${r.topic_id > 1 ? ' <span class="text-slate-400">#' + r.topic_id + '</span>' : ''}</div>` : ''}
       ${r.account_id ? `<div><b>${T('Tài khoản gửi')}:</b> <span data-no-i18n>${esc(accShort(r.account_id))}</span></div>` : ''}
       ${r.ok ? `<div class="text-green-700">message_id ${r.message_id}</div>` : `<div class="text-red-700"><b>${T('Lỗi')}:</b> <span data-no-i18n>${esc(r.error || '')}</span></div>`}
+      ${!r.ok && r.source ? `<div class="font-semibold ${r.source === 'telegram' ? 'text-orange-700' : 'text-purple-700'}">${r.source === 'telegram' ? T('Nguồn lỗi: Telegram API trả về (tool đã gọi gửi, Telegram từ chối)') : r.source === 'network' ? T('Nguồn lỗi: mất kết nối mạng') : T('Nguồn lỗi: tool tự chặn — CHƯA gửi gì lên Telegram')}</div>` : ''}
+      ${(r.notes || []).map(n => `<div class="text-amber-700 text-xs">⚠️ <span data-no-i18n>${esc(n)}</span></div>`).join('')}
+      ${r.trace && r.trace.length ? `<div class="text-xs text-slate-500">${T('Các bước đã chạy')}:</div><pre class="bg-slate-100 rounded p-2 text-xs whitespace-pre-wrap" data-no-i18n>${esc(r.trace.join('\n'))}</pre>` : ''}
       ${r.raw ? `<div class="text-xs text-slate-500">Telethon:</div><pre class="bg-slate-100 rounded p-2 text-xs whitespace-pre-wrap" data-no-i18n>${esc(r.raw)}</pre>` : ''}
       ${r.text ? `<div class="text-xs text-slate-500">${T('Nội dung đã gửi')}:</div><pre class="bg-slate-50 border rounded p-2 text-xs whitespace-pre-wrap max-h-40 overflow-auto" data-no-i18n>${esc(r.text)}</pre>` : ''}
     </div>

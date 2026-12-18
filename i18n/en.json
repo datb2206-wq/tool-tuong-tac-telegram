@@ -820,5 +820,10 @@
  "Chủ đề không có trong danh sách — bấm «Tải lại chủ đề» rồi chọn lại": "Topic not in the list — click «Reload topics» and choose again",
  "Không tìm thấy lịch hoặc nhóm trong lịch": "Schedule or group in schedule not found",
  "Lịch chưa có mẫu tin hoặc nhóm đã bị xoá": "The schedule has no template or the group was deleted",
- "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "Connection lost while sending — check the group before retrying"
+ "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "Connection lost while sending — check the group before retrying",
+ "Nguồn lỗi: Telegram API trả về (tool đã gọi gửi, Telegram từ chối)": "Error source: Telegram API (the tool sent the request, Telegram rejected it)",
+ "Nguồn lỗi: mất kết nối mạng": "Error source: network connection lost",
+ "Nguồn lỗi: tool tự chặn — CHƯA gửi gì lên Telegram": "Error source: blocked by the tool — NOTHING was sent to Telegram",
+ "Các bước đã chạy": "Steps executed",
+ "Tool chặn, chưa gửi: {0}": "Blocked by the tool, not sent: {0}"
 }

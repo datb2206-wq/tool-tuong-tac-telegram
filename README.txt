@@ -530,6 +530,26 @@ An toàn: Lịch gửi dùng chung các lớp bảo vệ với phần trả lờ
   - Telegram báo FloodWait / spam / bị cấm -> tự tạm dừng tài khoản
     hoặc nhóm đó, giống phần trả lời AI.
 
+KHI THẤY BÁO "SPAM" / "BỊ CHẶN" - LỖI DO TOOL HAY DO TELEGRAM?
+  Phần mềm KHÔNG lọc nội dung: không chặn #hashtag, @bot, link hay từ
+  khoá nào; không hỏi @SpamBot, không tải chủ đề trước khi gửi. Tin
+  được gửi nguyên văn dạng chữ thuần (như gõ trên app).
+  Mỗi lần gửi đều ghi TỪNG BƯỚC vào tab Nhật ký:
+    1. kết nối tài khoản -> 2. lấy nhóm -> 3. đang nhập... -> 4. send_message
+  Đọc dòng nhật ký để biết nguồn lỗi:
+  - "TOOL TỰ CHẶN — CHƯA gửi gì lên Telegram: ..." = phần mềm tự bỏ qua
+    vì tài khoản/nhóm đang bị tạm dừng từ lỗi TRƯỚC ĐÓ (VD @SpamBot báo
+    LIMITED, từng bị CHAT_WRITE_FORBIDDEN...). Lý do ghi ngay sau dấu ":".
+    Cách gỡ: bấm "Mở lại" tài khoản/nhóm, hoặc bấm 🧪 Test gửi - nút
+    này vẫn gửi thử dù đang bị tạm dừng, gửi được thì tự gỡ chặn nhóm.
+  - "Lỗi gốc: XxxError [MÃ_LỖI] — Telegram API trả về: ..." = Telegram
+    từ chối thật ở bước được đánh dấu ✗ (VD CHAT_WRITE_FORBIDDEN,
+    USER_BANNED_IN_CHANNEL, SLOWMODE_WAIT, TOPIC_CLOSED, PEER_FLOOD).
+  Cửa sổ kết quả của 🧪 Test gửi cũng hiện "Nguồn lỗi" + các bước này.
+  Lưu ý: tin gửi thành công (có message_id) mà sau đó biến mất = bị bot
+  quản trị của nhóm xoá (thường do luật nhóm về hashtag/quảng cáo trong
+  chủ đề đó), không phải lỗi gửi.
+
 
 ==================================================================
 BƯỚC 13. TỰ TRẢ LỜI TIN NHẮN RIÊNG (NGƯỜI LẠ NHẮN TỚI)

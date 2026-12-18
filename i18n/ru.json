@@ -820,5 +820,10 @@
  "Chủ đề không có trong danh sách — bấm «Tải lại chủ đề» rồi chọn lại": "Темы нет в списке — нажмите «Обновить темы» и выберите снова",
  "Không tìm thấy lịch hoặc nhóm trong lịch": "Расписание или группа в нём не найдены",
  "Lịch chưa có mẫu tin hoặc nhóm đã bị xoá": "В расписании нет шаблона или группа удалена",
- "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "Соединение потеряно при отправке — проверьте группу перед повтором"
+ "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "Соединение потеряно при отправке — проверьте группу перед повтором",
+ "Nguồn lỗi: Telegram API trả về (tool đã gọi gửi, Telegram từ chối)": "Источник ошибки: Telegram API (инструмент отправил запрос, Telegram отклонил)",
+ "Nguồn lỗi: mất kết nối mạng": "Источник ошибки: потеря соединения",
+ "Nguồn lỗi: tool tự chặn — CHƯA gửi gì lên Telegram": "Источник ошибки: заблокировано инструментом — в Telegram НИЧЕГО не отправлено",
+ "Các bước đã chạy": "Выполненные шаги",
+ "Tool chặn, chưa gửi: {0}": "Заблокировано инструментом, не отправлено: {0}"
 }

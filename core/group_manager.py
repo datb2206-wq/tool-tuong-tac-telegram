@@ -199,6 +199,16 @@ class GroupManager:
             entity = await client.get_entity(entity.id)
         return entity
 
+    async def send_peer(self, client: TelegramClient, group: dict[str, Any]) -> Any:
+        """Peer để GỬI tin: lấy từ cache session (không gọi API nào). Chỉ khi cache chưa có mới tra qua mạng.
+
+        Tránh gọi dư GetChannels/ResolveUsername/GetDialogs ngay trước send_message.
+        """
+        try:
+            return await client.get_input_entity(int(group["tg_chat_id"]))
+        except (ValueError, TypeError, KeyError):
+            return await self.resolve_entity(client, group)
+
     async def resolve_entity(self, client: TelegramClient, group: dict[str, Any]) -> Any:
         """Lấy entity nhóm theo tg_chat_id (cache session), fallback username/dialogs."""
         try:

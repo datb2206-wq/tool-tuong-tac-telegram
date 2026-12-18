@@ -820,5 +820,10 @@
  "Chủ đề không có trong danh sách — bấm «Tải lại chủ đề» rồi chọn lại": "Tópico fora da lista — clique em «Recarregar tópicos» e escolha de novo",
  "Không tìm thấy lịch hoặc nhóm trong lịch": "Agendamento ou grupo não encontrado",
  "Lịch chưa có mẫu tin hoặc nhóm đã bị xoá": "O agendamento não tem modelo ou o grupo foi excluído",
- "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "Conexão perdida ao enviar — verifique o grupo antes de tentar de novo"
+ "Mất kết nối khi gửi — kiểm tra nhóm trước khi thử lại": "Conexão perdida ao enviar — verifique o grupo antes de tentar de novo",
+ "Nguồn lỗi: Telegram API trả về (tool đã gọi gửi, Telegram từ chối)": "Origem do erro: API do Telegram (a ferramenta enviou, o Telegram recusou)",
+ "Nguồn lỗi: mất kết nối mạng": "Origem do erro: conexão perdida",
+ "Nguồn lỗi: tool tự chặn — CHƯA gửi gì lên Telegram": "Origem do erro: bloqueado pela ferramenta — NADA foi enviado ao Telegram",
+ "Các bước đã chạy": "Etapas executadas",
+ "Tool chặn, chưa gửi: {0}": "Bloqueado pela ferramenta, não enviado: {0}"
 }
