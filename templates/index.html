@@ -248,7 +248,7 @@
       </div>
     </div>
   </div>
-  <details id="jqBox" class="bg-white rounded-lg shadow p-3 mb-3">
+  <details id="jqBox" class="bg-white rounded-lg shadow p-3 mb-3" open>
     <summary class="cursor-pointer"><b>🚪 Auto-Join nhóm</b> <span class="text-xs text-slate-500">(xoay vòng tài khoản, nghỉ ngẫu nhiên giữa các lượt)</span>
       <span id="jqBadge" class="ml-2"></span></summary>
     <div class="grid lg:grid-cols-2 gap-3 mt-2">
@@ -1121,7 +1121,7 @@ function renderJoinQueue(q) {
   const running = q.status === 'running' || q.status === 'paused';
   $('#jqStart').disabled = running; $('#jqStop').disabled = !running;
   $('#jqPause').classList.toggle('hidden', q.status !== 'running'); $('#jqResume').classList.toggle('hidden', q.status !== 'paused');
-  const st = {idle: '', running: T('Đang chạy'), paused: T('Đang tạm dừng'), finished: T('Hoàn tất'), stopped: T('Đã dừng'), error: T('Lỗi')}[q.status] || q.status;
+  const st = q.status === 'idle' ? '' : {running: T('Đang chạy'), paused: T('Đang tạm dừng'), finished: T('Hoàn tất'), stopped: T('Đã dừng'), error: T('Lỗi')}[q.status] || q.status;
   $('#jqBadge').innerHTML = st ? `<span class="badge ${q.status === 'running' ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-700'}">${esc(st)} ${q.total ? q.done + '/' + q.total : ''}</span>` : '';
   const c = q.counts || {};
   $('#jqProgress').innerHTML = q.total ? `<b>${T('Đã xử lý {0}/{1} lượt', q.done, q.total)}</b>
